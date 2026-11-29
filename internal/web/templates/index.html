@@ -1,0 +1,82 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Who is home</h1>
+    <p class="muted">Presence from the router's station table.{{if .DataSince}} Learning from data since {{.DataSince}}.{{end}}</p>
+  </div>
+  <div class="counts">
+    <span class="count"><strong>{{.Online}}</strong> online devices</span>
+    <span class="count"><strong>{{.Total}}</strong> known</span>
+  </div>
+</div>
+
+{{if .New}}
+<div class="notice">
+  <div>
+    <strong>{{len .New}} unassigned device{{if ne (len .New) 1}}s{{end}}</strong>
+    <span class="muted">Assign them to a person to count toward presence.</span>
+  </div>
+  <a class="btn" href="/devices">Assign</a>
+</div>
+{{end}}
+
+<div class="people">
+  {{range .People}}
+  <a class="card person state-{{.State}}" href="/person/{{.ID}}">
+    <div class="person-top">
+      <div class="avatar" style="--c:{{.Color}}">{{.Initial}}</div>
+      <div class="person-id">
+        <div class="name">{{.Name}}</div>
+        <div class="muted small">{{if .DayType}}{{.DayType}}{{else}}No routine yet{{end}}{{if .Learning}} · learning{{end}}</div>
+      </div>
+      <span class="badge state-{{.State}}" data-person-state="{{.ID}}">{{.StateWord}}</span>
+    </div>
+
+    <div class="person-status">
+      {{if eq .State "away"}}
+        <div class="headline">Away for {{.AwayFor}}</div>
+        {{if .Return}}
+          <div>Likely back around <strong>{{.Return.At}}</strong></div>
+          <div class="muted small">{{.Return.Low}} to {{.Return.High}} · {{.Return.Support}} similar returns</div>
+          <span class="conf conf-{{.Return.Confidence}}">{{.Return.Confidence}} confidence</span>
+        {{else}}
+          <div class="muted small">Not enough history to predict a return yet.</div>
+        {{end}}
+      {{else if eq .State "home"}}
+        <div class="headline">Home{{if .Since}} since {{.Since}}{{end}}</div>
+        {{if .Learning}}
+          <div class="muted small">Collecting history. Predictions appear after about 10 days.</div>
+        {{else if .NextLeave}}
+          <div>Usually leaves {{if .NextLeave.When}}{{.NextLeave.When}} {{end}}around <strong>{{.NextLeave.At}}</strong></div>
+          <div class="muted small">{{.NextLeave.Low}} to {{.NextLeave.High}}</div>
+        {{else}}
+          <div class="muted small">No departure expected in the next day.</div>
+        {{end}}
+      {{else}}
+        <div class="headline">Unknown</div>
+        <div class="muted small">{{if .Note}}{{.Note}}{{else}}Assign a phone to start tracking.{{end}}</div>
+      {{end}}
+    </div>
+
+    {{if .Strip}}
+    <div class="strip-wrap">
+      <div class="strip-label">Home probability, next 12h</div>
+      {{.Strip}}
+    </div>
+    {{end}}
+
+    <div class="chips">
+      {{range .Devices}}<span class="chip {{if .Online}}on{{else}}off{{end}}">{{.Name}}</span>{{end}}
+    </div>
+  </a>
+  {{end}}
+</div>
+
+{{if not .People}}
+<div class="empty">
+  <h2>No people yet</h2>
+  <p class="muted">Add people in Settings, then assign their phones under Devices.</p>
+  <a class="btn" href="/settings">Add a person</a>
+</div>
+{{end}}
+{{end}}

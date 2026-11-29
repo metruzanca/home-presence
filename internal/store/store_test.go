@@ -1,0 +1,155 @@
+package store
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func openTest(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestDeviceStateTransitions(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:bb:cc:dd:ee:ff", Name: "Phone"}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := s.UpdateDeviceState("aa:bb:cc:dd:ee:ff", true, now, 5*time.Minute)
+	if err != nil || !changed {
+		t.Fatalf("first online: changed=%v err=%v", changed, err)
+	}
+	dev, err := s.Device("aa:bb:cc:dd:ee:ff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dev.Online {
+		t.Fatal("device should be online")
+	}
+
+	// One minute offline is inside the grace period: nothing changes.
+	changed, err = s.UpdateDeviceState("aa:bb:cc:dd:ee:ff", false, now.Add(time.Minute), 5*time.Minute)
+	if err != nil || changed {
+		t.Fatalf("within grace: changed=%v err=%v", changed, err)
+	}
+
+	// Six minutes offline: away, and the interval starts at the last online poll.
+	changed, err = s.UpdateDeviceState("aa:bb:cc:dd:ee:ff", false, now.Add(6*time.Minute), 5*time.Minute)
+	if err != nil || !changed {
+		t.Fatalf("past grace: changed=%v err=%v", changed, err)
+	}
+
+	rows, err := s.db.Query(`SELECT online, start_ts, end_ts FROM device_intervals ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []struct {
+		online int
+		start  int64
+		end    *int64
+	}
+	for rows.Next() {
+		var r struct {
+			online int
+			start  int64
+			end    *int64
+		}
+		if err := rows.Scan(&r.online, &r.start, &r.end); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 2 {
+		t.Fatalf("intervals = %d, want 2", len(got))
+	}
+	if got[0].end == nil || *got[0].end != now.Unix() {
+		t.Fatalf("online interval should end at last seen: %+v", got[0])
+	}
+	if got[1].online != 0 || got[1].start != now.Unix() {
+		t.Fatalf("offline interval should start at last seen: %+v", got[1])
+	}
+}
+
+func TestPersonStateFollowsDevices(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+	p, err := s.CreatePerson("Alice", "alice", "#fff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:01", Name: "Phone"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceOwner("aa:00:00:00:00:01", &p.ID, "phone", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// No device state yet: the person is away.
+	changed, home, err := s.UpdatePersonState(p.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || home {
+		t.Fatalf("initial state changed=%v home=%v, want away", changed, home)
+	}
+
+	if _, err := s.UpdateDeviceState("aa:00:00:00:00:01", true, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err = s.UpdatePersonState(p.ID, now)
+	if err != nil || !changed || !home {
+		t.Fatalf("after online: changed=%v home=%v err=%v", changed, home, err)
+	}
+
+	// Being offline (grace 0) flips the person back to away.
+	if _, err := s.UpdateDeviceState("aa:00:00:00:00:01", false, now.Add(time.Hour), 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err = s.UpdatePersonState(p.ID, now.Add(time.Hour))
+	if err != nil || !changed || home {
+		t.Fatalf("after offline: changed=%v home=%v err=%v", changed, home, err)
+	}
+
+	ivs, err := s.PersonIntervals(p.ID, now.Add(-2*time.Hour), now.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ivs) != 3 {
+		t.Fatalf("intervals = %d, want 3", len(ivs))
+	}
+	if ivs[1].State != true || ivs[2].State != false {
+		t.Fatalf("unexpected states: %+v", ivs)
+	}
+}
+
+func TestIgnoredDeviceDoesNotCount(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+	p, _ := s.CreatePerson("Bob", "bob", "#fff")
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:02", Name: "Laptop"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceOwner("aa:00:00:00:00:02", &p.ID, "laptop", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDeviceState("aa:00:00:00:00:02", true, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, home, err := s.UpdatePersonState(p.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home {
+		t.Fatal("an ignored device must not make the person home")
+	}
+}

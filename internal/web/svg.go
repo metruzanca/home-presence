@@ -1,0 +1,125 @@
+package web
+
+import (
+	"fmt"
+	"html/template"
+	"strings"
+	"time"
+
+	"home-presence/internal/routines"
+)
+
+// heatmap renders a Monday-first 7x24 presence heatmap as inline SVG.
+func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) template.HTML {
+	const (
+		left   = 40
+		top    = 18
+		cellW  = 13
+		cellH  = 16
+		cols   = 48 // 30 minute cells
+		width  = left + cols*cellW + 8
+		height = top + 7*cellH + 6
+	)
+	order := []int{1, 2, 3, 4, 5, 6, 0}
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="heatmap" viewBox="0 0 %d %d" role="img" aria-label="Weekly presence heatmap">`, width, height)
+
+	// Hour labels.
+	for h := 0; h <= 24; h += 3 {
+		x := left + h*2*cellW - 5
+		if h == 24 {
+			x = left + 24*2*cellW - 12
+		}
+		fmt.Fprintf(&b, `<text class="hm-axis" x="%d" y="%d">%02d</text>`, x, 11, h)
+	}
+
+	for row, wd := range order {
+		y := top + row*cellH
+		fmt.Fprintf(&b, `<text class="hm-day" x="0" y="%d">%s</text>`, y+11, weekdayShort(wd))
+		curve := s.weekdayCurve(m, wd)
+		samples := m.Days[wd].Samples
+		for col := 0; col < cols; col++ {
+			var p float64
+			for k := 0; k < 6; k++ {
+				p += curve[col*6+k]
+			}
+			p /= 6
+			x := left + col*cellW
+			cls := "hm-cell"
+			if samples == 0 {
+				cls += " hm-nodata"
+			}
+			fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d" rx="2" fill="%s" fill-opacity="%.2f"><title>%s %02d:%02d, %s home</title></rect>`,
+				cls, x, y, cellW-1, cellH-2, color, 0.06+0.9*p,
+				weekdayShort(wd), col/2, (col%2)*30, pct(p))
+		}
+	}
+
+	// Now marker on today's row.
+	today := int(now.In(s.loc).Weekday())
+	for row, wd := range order {
+		if wd != today {
+			continue
+		}
+		minutes := now.In(s.loc).Hour()*60 + now.In(s.loc).Minute()
+		x := left + float64(minutes)/30*cellW
+		y := top + row*cellH
+		fmt.Fprintf(&b, `<line class="hm-now" x1="%.0f" y1="%d" x2="%.0f" y2="%d"></line>`, x, y-2, x, y+cellH-2)
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
+}
+
+func (s *Server) weekdayCurve(m *routines.PersonModel, wd int) [routines.Bins]float64 {
+	if m.Days[wd].Samples > 0 {
+		return m.Days[wd].Curve
+	}
+	if idx := m.WeekdayType[wd]; idx >= 0 && idx < len(m.Types) {
+		return m.Types[idx].Curve
+	}
+	var flat [routines.Bins]float64
+	for i := range flat {
+		flat[i] = 0.5
+	}
+	return flat
+}
+
+// probStrip renders the next 12 hours of home probability.
+func (s *Server) probStrip(color string, pts []probView) template.HTML {
+	if len(pts) == 0 {
+		return ""
+	}
+	const (
+		barW   = 9
+		barGap = 1
+		height = 34
+		top    = 4
+	)
+	width := len(pts)*(barW+barGap) + 2
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="strip" viewBox="0 0 %d %d" role="img" aria-label="Home probability, next 12 hours">`, width, height)
+	for i, p := range pts {
+		x := 1 + i*(barW+barGap)
+		h := 22.0
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="1" fill="%s" fill-opacity="%.2f"><title>%s, %s home</title></rect>`,
+			x, top, barW, int(h), color, 0.08+0.9*p.P, p.Label, pct(p.P))
+	}
+	// Tick labels roughly every three hours.
+	for _, i := range []int{0, 12, 24, 36, len(pts) - 1} {
+		if i < 0 || i >= len(pts) {
+			continue
+		}
+		x := 1 + i*(barW+barGap)
+		fmt.Fprintf(&b, `<text class="strip-axis" x="%d" y="%d">%s</text>`, x, height-2, pts[i].Label)
+	}
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
+}
+
+func weekdayShort(wd int) string {
+	return [...]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}[wd]
+}
+
+func pct(p float64) string {
+	return fmt.Sprintf("%.0f%%", p*100)
+}

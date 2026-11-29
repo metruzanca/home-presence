@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="muted">People, runtime configuration, and router health.</p>
+  </div>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <h2>People</h2>
+    {{if .People}}
+    <ul class="people-list">
+      {{range .People}}
+      <li>
+        <span class="avatar small" style="--c:{{.Color}}">{{initial .Name}}</span>
+        <span>{{.Name}}</span>
+        <form method="post" action="/people/{{.ID}}/delete" onsubmit="return confirm('Remove this person? Devices are unassigned, history is kept.')">
+          <button class="btn ghost small" type="submit">Remove</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}<p class="muted">Nobody added yet.</p>{{end}}
+
+    <form class="stack" method="post" action="/people">
+      <label for="name">Add a person</label>
+      <div class="row">
+        <input id="name" name="name" placeholder="Name" required maxlength="40">
+        <button class="btn" type="submit">Add</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Router</h2>
+    <p>
+      {{if .Health.OK}}<span class="pill on">connected</span>{{else}}<span class="pill off">not connected</span>{{end}}
+      {{if .Health.Age}}<span class="muted small">last poll {{.Health.Age}} ago</span>{{end}}
+    </p>
+    {{if .Health.Err}}<p class="error">{{.Health.Err}}</p>{{end}}
+    <table class="table kv">
+      {{range $k, $v := .Config}}
+      <tr><th>{{$k}}</th><td class="mono">{{$v}}</td></tr>
+      {{end}}
+    </table>
+    <p class="muted small">Polling reads the router's station table. It does not write any router settings.</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>How it works</h2>
+  <ol class="explain">
+    <li>The collector polls the router every poll interval and records only state changes, not samples.</li>
+    <li>A device counts as home while its station record exists and reports online. Departures need the grace period, so a brief Wi-Fi hiccup is ignored.</li>
+    <li>A person is home when any of their presence devices is online.</li>
+    <li>The routine model smooths presence per weekday, clusters similar weekdays, and estimates departure and return times with a weighted median. Days off add no departure, and a single late day is discarded.</li>
+    <li>When someone leaves, the predicted return is stored. When they come back, the prediction is scored and shown on their page.</li>
+  </ol>
+</section>
+{{end}}

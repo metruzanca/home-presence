@@ -1,0 +1,52 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Devices</h1>
+    <p class="muted">Assign phones to people. Only phones and tablets should count toward presence; laptops and infrastructure stay ignored.</p>
+  </div>
+</div>
+
+<section class="card">
+  <table class="table devices">
+    <thead>
+      <tr>
+        <th>Device</th><th>State</th><th>Signal</th><th>Last seen</th><th>Owner and use</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Devices}}
+      {{$dev := .}}
+      <tr class="{{if .Online}}online{{end}}">
+        <td>
+          <div class="dev-name">{{.Name}}</div>
+          <div class="muted small mono">{{.MAC}}{{if .Kind}} · {{.Kind}}{{end}}</div>
+          {{if .Vendor}}<div class="muted small" title="{{.Vendor}}">{{short .Vendor 34}}</div>{{end}}
+        </td>
+        <td>
+          {{if .Online}}<span class="pill on">online</span>{{else}}<span class="pill off">offline</span>{{end}}
+          {{if .Band}}<span class="muted small">{{.Band}}</span>{{end}}
+        </td>
+        <td class="mono">{{if eq .Band "Ether"}}<span class="muted">wired</span>{{else if .Signal}}{{.Signal}} dBm{{else}}<span class="muted">-</span>{{end}}</td>
+        <td class="muted small">{{.LastSeen}}</td>
+        <td>
+          <form class="assign" method="post" action="/devices/{{.MAC}}">
+            <select name="person_id" aria-label="Owner">
+              <option value="0">Unassigned</option>
+              {{range $.People}}<option value="{{.ID}}" {{if eq .ID $dev.OwnerID}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+            <select name="kind" aria-label="Kind">
+              {{range $.Kinds}}
+              <option value="{{.}}" {{if eq . $dev.Kind}}selected{{end}}>{{.}}</option>
+              {{end}}
+            </select>
+            <label class="check"><input type="checkbox" name="presence" {{if .Presence}}checked{{end}}> presence</label>
+            <button class="btn small" type="submit">Save</button>
+          </form>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{if not .Devices}}<p class="muted">No devices discovered yet. Check the router connection in Settings.</p>{{end}}
+</section>
+{{end}}

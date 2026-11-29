@@ -1,0 +1,31 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{{.Title}} · Home Presence</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="brand-dot"></span>Home Presence</a>
+  <nav class="nav">
+    <a href="/" class="{{if eq .Nav "home"}}active{{end}}">Overview</a>
+    <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}">Devices</a>
+    <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
+  </nav>
+  <div class="router {{if .Health.OK}}ok{{else}}bad{{end}}" title="{{if .Health.Err}}{{.Health.Err}}{{else}}Last poll {{.Health.Age}} ago{{end}}">
+    <span class="router-dot"></span>{{if .Health.OK}}Router ok{{else}}Router down{{end}}
+  </div>
+</header>
+<main class="wrap">
+{{template "content" .}}
+</main>
+<footer class="foot">
+  <span>{{.Now.Format "Mon 2 Jan 15:04"}} · {{.TZ}}</span>
+  <span>polling every {{.Health.PollSeconds}}s · home-presence</span>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

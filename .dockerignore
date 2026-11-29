@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+data/
+bin/
+secrets/
+*.db
+*.db-shm
+*.db-wal
+*.tar.gz

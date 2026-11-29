@@ -1,0 +1,152 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <a class="back" href="/">&larr; Overview</a>
+    <h1 class="with-avatar">
+      <span class="avatar" style="--c:{{.Person.Color}}">{{.Person.Initial}}</span>
+      {{.Person.Name}}
+      <span class="badge state-{{.Person.State}}" data-person-state="{{.Person.ID}}">{{.Person.StateWord}}</span>
+    </h1>
+    <p class="muted">
+      {{if .Person.DayType}}{{.Person.DayType}}{{else}}No day type yet{{end}}
+      {{if .Person.Learning}} · still learning ({{.Person.Samples}} days){{end}}
+    </p>
+  </div>
+</div>
+
+<section class="card detail-head">
+  <div class="stat-row">
+    <div>
+      <div class="label">Current</div>
+      <div class="stat">
+        {{if eq .Person.State "away"}}Away for {{.Person.AwayFor}}{{else if eq .Person.State "home"}}Home{{else}}Unknown{{end}}
+      </div>
+      <div class="muted small">{{if .Person.Since}}since {{.Person.Since}}{{end}}</div>
+    </div>
+    {{if .Person.Return}}
+    <div>
+      <div class="label">Expected back</div>
+      <div class="stat" data-person-return="{{.Person.ID}}">{{.Person.Return.At}}</div>
+      <div class="muted small">{{.Person.Return.Low}} to {{.Person.Return.High}}</div>
+    </div>
+    {{end}}
+    {{if .Person.NextLeave}}
+    <div>
+      <div class="label">Next departure</div>
+      <div class="stat">{{if .Person.NextLeave.When}}{{.Person.NextLeave.When}} {{end}}{{.Person.NextLeave.At}}</div>
+      <div class="muted small">{{.Person.NextLeave.Low}} to {{.Person.NextLeave.High}}</div>
+    </div>
+    {{end}}
+    <div>
+      <div class="label">Model</div>
+      <div class="stat">{{.Person.Samples}}<span class="unit"> days</span></div>
+      <div class="muted small">{{if .Person.Learning}}collecting history{{else}}routine detected{{end}}</div>
+    </div>
+  </div>
+</section>
+
+<div class="grid2">
+  <section class="card">
+    <h2>Forecast</h2>
+    {{if .Person.Learning}}
+      <p class="muted">Collecting history. A routine and predictions appear after about 10 complete days.</p>
+    {{else if eq .Person.State "away"}}
+      {{if .Person.Return}}
+        <p class="lede">Likely back around <strong>{{.Person.Return.At}}</strong>, usually between {{.Person.Return.Low}} and {{.Person.Return.High}}.</p>
+        <p class="muted">{{.Person.Return.Basis}}. Based on {{.Person.Return.Support}} similar returns.</p>
+        <span class="conf conf-{{.Person.Return.Confidence}}">{{.Person.Return.Confidence}} confidence</span>
+      {{else}}
+        <p class="muted">{{.Person.Note}}</p>
+      {{end}}
+    {{else if eq .Person.State "home"}}
+      {{if .Person.NextLeave}}
+        <p class="lede">Usually leaves {{if .Person.NextLeave.When}}{{.Person.NextLeave.When}} {{end}}around <strong>{{.Person.NextLeave.At}}</strong>, between {{.Person.NextLeave.Low}} and {{.Person.NextLeave.High}}.</p>
+        <p class="muted">{{.Person.NextLeave.Basis}}.</p>
+        <span class="conf conf-{{.Person.NextLeave.Confidence}}">{{.Person.NextLeave.Confidence}} confidence</span>
+      {{else}}
+        <p class="muted">No departure expected in the next day.</p>
+      {{end}}
+    {{else}}
+      <p class="muted">{{if .Person.Note}}{{.Person.Note}}{{else}}Assign a device to this person.{{end}}</p>
+    {{end}}
+    {{if .Person.Strip}}
+    <div class="strip-wrap">
+      <div class="strip-label">Home probability, next 12h</div>
+      {{.Person.Strip}}
+    </div>
+    {{end}}
+  </section>
+
+  <section class="card">
+    <h2>Weekly rhythm</h2>
+    {{if .Person.Samples}}
+    <p class="muted small">Share of weeks spent home at each half hour. Solid means home, pale means away.</p>
+    {{.Person.Heatmap}}
+    <div class="legend"><span class="legend-away">away</span><span class="legend-bar" style="--c:{{.Person.Color}}"></span><span class="legend-home">home</span></div>
+    {{else}}
+    <p class="muted">No complete days yet. The heatmap fills in as presence is recorded.</p>
+    {{end}}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Learned routine</h2>
+  {{if .Person.Routine}}
+  <table class="table routine">
+    <thead><tr><th>Day type</th><th>Typical absences</th><th class="num">Days</th></tr></thead>
+    <tbody>
+      {{range .Person.Routine}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td>
+          {{range .Blocks}}
+          <span class="block">{{.Leave}} &rarr; {{.Return}} <span class="muted small">({{.Support}}x)</span></span>
+          {{else}}<span class="muted">No regular departure</span>{{end}}
+        </td>
+        <td class="num">{{.Samples}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">The routine appears after about a week of presence data.</p>
+  {{end}}
+</section>
+
+<div class="grid2">
+  <section class="card">
+    <h2>Recent trips</h2>
+    {{if .Person.Episodes}}
+    <table class="table">
+      <thead><tr><th>Day</th><th>Left</th><th>Back</th><th>Away</th></tr></thead>
+      <tbody>
+        {{range .Person.Episodes}}
+        <tr>
+          <td>{{.Date}}</td><td>{{.Leave}}</td>
+          <td>{{if .Open}}<span class="away-text">away</span>{{else}}{{.Return}}{{end}}</td>
+          <td>{{.Duration}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="muted">No trips recorded yet.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <h2>Prediction accuracy</h2>
+    {{if .Person.Accuracy.Resolved}}
+      <p class="lede">Average error <strong>{{.Person.Accuracy.MAE}}</strong> over {{.Person.Accuracy.Resolved}} returns.</p>
+      <table class="table">
+        <thead><tr><th>Predicted</th><th>Window</th><th>Error</th></tr></thead>
+        <tbody>
+          {{range .Person.Accuracy.Last}}
+          <tr><td>{{.For}}</td><td class="muted">{{.Range}}</td><td>{{.Error}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    {{else}}
+      <p class="muted">Predictions are scored when the person comes back. Come back later.</p>
+    {{end}}
+  </section>
+</div>
+{{end}}

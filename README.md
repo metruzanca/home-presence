@@ -1,0 +1,235 @@
+# Home Presence
+
+A small Go service that learns when the people in a house leave and come home,
+and predicts when they will be back. It reads the station table of a Verizon
+FiOS CR1000A router, so presence is real Wi-Fi association state, not a ping
+guess.
+
+A single ~14 MB static binary in a container, with SQLite for history. Small
+enough for a Raspberry Pi Zero, and it runs anywhere Docker and Go do.
+
+## How it works
+
+**Presence.** Every poll reads `/cgi/cgi_owl.js` from the router. That response
+contains `known_device_list` and `dump_toplogy_station_info`, which has one
+record per associated station with an `online` flag, band, signal, and link
+rate. A device is online while its station record exists and reports online.
+
+A departure is only recorded after the device has been offline for
+`GRACE_OFF` (5 minutes by default), so a brief Wi-Fi sleep does not count. The
+recorded departure time is the last poll where the device was seen, not the
+end of the grace period. Only state changes are written to SQLite.
+
+A person is home when any of their presence devices is online. Assign phones or
+tablets, and leave laptops, TVs, and infrastructure out of presence.
+
+**Routines.** Presence is turned into a "probability home" curve per weekday at
+5-minute resolution, weighted toward recent weeks (3-week half-life) and
+smoothed. Weekdays are clustered into day types by curve similarity, so the
+model discovers "workday", "early Friday", and "weekend" from data rather than
+assuming Monday to Friday.
+
+Departure and return estimates come from the observed episodes, using a
+weighted median and MAD. This is what makes the model ignore the shifts you do
+not want it to learn:
+
+- A day off produces no departure, so it cannot drag the departure estimate.
+- A single late day is one outlier in a median, and is usually excluded from a
+  block when it is more than 90 minutes off.
+- Weekday-specific history wins when there are at least 3 samples, so an early
+  Friday is predicted as an early Friday without splitting the whole week.
+- Older weeks decay, so a persistent schedule change takes over gradually
+  while a one-off change fades.
+
+**Predictions.** When someone leaves, two estimates are blended: the usual
+return time for that weekday and day type, and the departure time plus the
+usual absence duration. The result includes a p20 to p80 range and a confidence
+level. If the range has passed and they are still out, the estimate switches to
+the later-return distribution and the dashboard says they are running late.
+
+Predictions are stored when they are made and scored when the person returns,
+so each person's page reports the average error over recent returns.
+
+## Local demo
+
+No router needed. The demo seed creates two people, their phones, and eight
+weeks of realistic history with days off, late days, and weekend errands.
+
+```sh
+mise run run-mock
+# http://localhost:8080
+```
+
+The mock keeps moving through the schedule, so you can watch state changes and
+predictions update.
+
+## Configuration
+
+All settings are environment variables.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ROUTER_URL` | `https://192.168.1.1` | Router base URL. Use the IP, not `mynetworksettings.com` |
+| `ROUTER_PASSWORD` | required | Network Settings Password from the router sticker |
+| `ROUTER_PASSWORD_FILE` | | Read the password from a file instead |
+| `ROUTER_USER` | `admin` | The router UI has no username field, leave this |
+| `ROUTER_CERT_NAME` | `mynetworksettings.com` | Name to verify in the router certificate |
+| `ROUTER_CA_CERT` | embedded | Override the bundled Verizon Fios root CA |
+| `ROUTER_INSECURE_TLS` | `false` | Skip certificate verification (not recommended) |
+| `HTTP_ADDR` | `0.0.0.0:8080` | Listen address |
+| `DB_PATH` | `data/tracker.db` | SQLite file |
+| `TZ` | `UTC` | Timezone for routines and display |
+| `POLL_INTERVAL` | `30s` | Router poll interval, minimum 5s |
+| `GRACE_OFF` | `5m` | Offline time before a departure counts |
+| `MIN_EPISODE` | `20m` | Trips shorter than this are ignored by the model |
+| `HISTORY_DAYS` | `120` | Days of interval history kept, pruned daily |
+| `API_TOKEN` | empty | Bearer token required for mutating endpoints |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `DEV_MOCK` | `false` | Use the synthetic router |
+| `DEV_SEED` | `false` | Seed demo people and history |
+
+## Run with Docker
+
+```sh
+cp .env.example .env
+$EDITOR .env            # set ROUTER_PASSWORD and TZ
+mkdir -p data
+docker compose up -d
+```
+
+The example compose binds to `127.0.0.1:8080`, so only the local machine can
+reach the dashboard. To use it from another device on a trusted LAN or
+tailnet, change the port mapping to `8080:8080` or bind a specific address.
+
+The image is `scratch` plus a CA bundle. No shell, no package manager. The
+container runs as `${PUID:-1000}:${PGID:-1000}`, so those values must match the
+owner of `./data`. For a 32-bit Raspberry Pi, cross-build with:
+
+```sh
+PLATFORM=linux/arm/v6 mise run image
+docker compose up -d --no-build
+```
+
+Without Compose:
+
+```sh
+docker run -d --name home-presence --restart unless-stopped \
+  --env-file .env -e DB_PATH=/data/tracker.db \
+  -p 127.0.0.1:8080:8080 -v "$PWD/data:/data" \
+  --user "$(id -u):$(id -g)" home-presence:latest
+```
+
+## First run
+
+1. Open `http://localhost:8080/settings` and add each person.
+2. Open `/devices`. New devices are flagged as unassigned. Give each phone an
+   owner, set its kind to `phone`, and tick `presence`. Save.
+3. Leave laptops, TVs, and other infrastructure unassigned or mark them as `infra` without
+   presence. They should not keep a person "home".
+4. Wait a week. The routine and predictions appear after about 10 days of data,
+   and get better over the first month.
+
+If a phone rotates its private Wi-Fi address, it shows up as a new device.
+Assign the new MAC to the same person; history stays with the person, not the
+MAC.
+
+## API
+
+Read-only endpoints need no credentials. Mutating endpoints require
+`Authorization: Bearer $API_TOKEN` when `API_TOKEN` is set.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/state` | Current people, devices, predictions, router health |
+| GET | `/api/people/{id}/routines` | Learned day types, blocks, medians |
+| GET | `/api/people/{id}/predictions` | Stored predictions and scores |
+| POST | `/api/people` | `{"name":"Alice","color":"#5b8def"}` |
+| POST | `/api/devices/{mac}` | `{"person_id":1,"kind":"phone","presence":true}` |
+| GET | `/healthz` | 200 when the last poll succeeded |
+| GET | `/metrics` | Prometheus text metrics |
+
+```sh
+curl -s http://localhost:8080/api/state | jq '.people[] | {name, state, return}'
+```
+
+## Data and storage
+
+SQLite, WAL mode, one connection. Tables:
+
+- `devices`: last known metadata and current online state.
+- `device_intervals`: online/offline spans per MAC.
+- `person_intervals`: home/away spans per person.
+- `predictions`: made and resolved return estimates.
+- `poll_log`: last week of poll results, used by `/healthz`.
+
+Intervals are stored, not samples. A phone that comes and goes twice a day adds
+about 8 rows per day, so a year of two people is a few thousand rows.
+
+Back up by copying `data/tracker.db` while the service is stopped, or use
+`sqlite3 data/tracker.db ".backup /somewhere/tracker.db"` while it runs.
+
+## Troubleshooting
+
+**Check router reachability and TLS without logging in:**
+
+```sh
+./bin/home-presence -probe     # or: docker exec home-presence /home-presence -probe
+```
+
+It prints the router's login state and whether the bundled CA verified.
+
+**Router login is throttled or the web UI logs out.** The router allows 10
+concurrent admin sessions, expires idle sessions after 10 minutes, and throttles
+rapid logins. A burst of test logins returns 403 with `"flag": 2`; wait a few
+minutes. The collector logs in once and reuses the `sysauth` cookie, which is
+persisted in the database, so restarts do not force a new login. Signing in can
+end an open router admin page in a browser; close it while testing.
+
+**Nobody is ever home.** Check `/devices`: the phone must be online, assigned to
+a person, kind not `infra`, and `presence` ticked. Then check `/healthz` and the
+last poll age.
+
+**Presence flaps.** Raise `GRACE_OFF` to `10m`. Phones that drop Wi-Fi in deep
+sleep are the usual cause.
+
+**Dashboard shows a device you do not recognize.** It is a new MAC, often a
+privacy address. Assign or ignore it.
+
+## Development
+
+Tasks live in `mise.toml`:
+
+```sh
+mise tasks          # list them
+mise run test
+mise run vet
+mise run build                          # native binary
+PLATFORM=linux/arm/v6 mise run image    # cross-build for a Pi
+```
+
+The router parser is tested against a fixture that mirrors the real
+`cgi_owl.js` shape, including device names containing braces and `);`. The
+routine engine is tested with eight weeks of synthetic history that includes a
+day off, a late return, a late departure, and an early Friday.
+
+## Security
+
+The dashboard is meant for a trusted LAN or tailnet. It has no login of its
+own. Do not expose port 8080 to the internet. If the network is not fully
+trusted, set `API_TOKEN` and put the dashboard behind a reverse proxy or VPN.
+
+The router password is read from `ROUTER_PASSWORD` or
+`ROUTER_PASSWORD_FILE`. Never commit it. The SQLite database stores the
+router's session cookie, so treat `data/` as sensitive; the process creates it
+with a restrictive umask.
+
+See `SECURITY.md` for the reporting process.
+
+## Disclaimer
+
+Not affiliated with or endorsed by Verizon. The router API is undocumented and
+can change with a firmware update.
+
+## License
+
+MIT. See `LICENSE` and `NOTICE.md`.

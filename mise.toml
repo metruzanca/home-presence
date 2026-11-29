@@ -1,0 +1,44 @@
+[tools]
+go = "1.27"
+
+[tasks.build]
+description = "Build a binary for this machine into bin/"
+run = """
+mkdir -p bin
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/home-presence ./cmd/home-presence
+"""
+
+[tasks.test]
+description = "Run the test suite"
+run = "go test ./..."
+
+[tasks.vet]
+description = "Run go vet"
+run = "go vet ./..."
+
+[tasks.fmt]
+description = "Report files that need gofmt"
+run = "test -z \"$(gofmt -l .)\" || (gofmt -l .; exit 1)"
+
+[tasks."run-mock"]
+description = "Run the demo household with synthetic router data"
+run = """
+DEV_MOCK=1 DEV_SEED=1 \\
+DB_PATH=./data/dev.db \\
+HTTP_ADDR=${HTTP_ADDR:-0.0.0.0:8080} \\
+go run ./cmd/home-presence
+"""
+
+[tasks.image]
+description = "Build a container image. Set PLATFORM to cross-build"
+run = """
+platform=""
+if [ -n "${PLATFORM:-}" ]; then platform="--platform $PLATFORM"; fi
+podman build --format docker $platform -t ${IMAGE:-home-presence:latest} .
+"""
+
+[tasks.clean]
+description = "Remove build output and the local dev database"
+run = """
+rm -rf bin data/dev.db data/dev.db-shm data/dev.db-wal
+"""
