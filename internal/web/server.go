@@ -184,10 +184,20 @@ func shortText(s string, n int) string {
 }
 
 func humanKind(kind string) string {
-	if kind == "" {
+	switch kind {
+	case "":
 		return "unknown"
+	case "console":
+		return "gaming console"
+	case "nas":
+		return "NAS"
+	case "tv":
+		return "TV"
+	case "iot":
+		return "IoT"
+	default:
+		return kind
 	}
-	return kind
 }
 
 func logRequests(log *slog.Logger, next http.Handler) http.Handler {

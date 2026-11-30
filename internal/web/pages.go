@@ -249,6 +249,12 @@ func (s *Server) handlePerson(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var deviceKinds = []string{
+	"phone", "tablet", "laptop", "desktop", "server", "console",
+	"tv", "speaker", "camera", "printer", "nas", "router", "iot",
+	"infra", "unknown",
+}
+
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	people, _ := s.st.People()
 	devices, _ := s.st.Devices()
@@ -271,7 +277,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	})
 	s.render(w, "devices.html", devicesData{
 		Base: s.base("Devices", "devices"), People: people, Devices: views,
-		Kinds: []string{"phone", "tablet", "laptop", "tv", "infra", "unknown"},
+		Kinds: deviceKinds,
 	})
 }
 

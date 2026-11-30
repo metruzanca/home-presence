@@ -225,3 +225,61 @@ func TestOnlyPhonesCountForPresence(t *testing.T) {
 		t.Fatalf("open interval should be closed, got %+v", ivs)
 	}
 }
+
+func TestUnseenDevicesArePrunedAtStartup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:30", Name: "Ghost"}, now); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.CreatePerson("Sam", "sam", "#fff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:31", Name: "Assigned"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceOwner("aa:00:00:00:00:31", &p.ID, "laptop", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:32", Name: "Seen"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDeviceState("aa:00:00:00:00:32", true, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	devs, err := s2.Devices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, d := range devs {
+		got[d.MAC] = true
+	}
+	if got["aa:00:00:00:00:30"] {
+		t.Fatal("unseen unassigned device was not pruned")
+	}
+	if !got["aa:00:00:00:00:31"] {
+		t.Fatal("assigned unseen device should be kept")
+	}
+	if !got["aa:00:00:00:00:32"] {
+		t.Fatal("seen device should be kept")
+	}
+	if len(devs) != 2 {
+		t.Fatalf("devices = %d, want 2: %+v", len(devs), devs)
+	}
+}

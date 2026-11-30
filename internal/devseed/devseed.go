@@ -168,6 +168,11 @@ func Ensure(st *store.Store, loc *time.Location, now time.Time) error {
 		if err := st.UpsertDevice(meta, now); err != nil {
 			return err
 		}
+		// The demo household is synthetic history, so treat its devices as
+		// already seen even if they are offline in the current snapshot.
+		if err := st.MarkDeviceSeen(d.mac, now); err != nil {
+			return err
+		}
 		if err := st.SetDeviceOwner(d.mac, d.person, d.kind, d.ignored); err != nil {
 			return err
 		}

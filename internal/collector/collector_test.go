@@ -76,3 +76,51 @@ func snapshot(at time.Time, online bool) *router.Snapshot {
 		},
 	}
 }
+
+func TestUnseenOfflineDevicesStayHidden(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().Truncate(time.Second)
+	src := &fakeSource{snap: snapshot(now, false)}
+	col := New(src, st, time.Second, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if devs, _ := st.Devices(); len(devs) != 0 {
+		t.Fatalf("offline unseen device was stored: %+v", devs)
+	}
+
+	// Once online, it appears.
+	src.snap = snapshot(now, true)
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	devs, _ := st.Devices()
+	if len(devs) != 1 || !devs[0].Online {
+		t.Fatalf("seen device missing: %+v", devs)
+	}
+
+	// A new offline device stays hidden.
+	src.snap.Devices = append(src.snap.Devices, router.Device{MAC: "aa:00:00:00:00:02", Name: "Offline"})
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if devs, _ := st.Devices(); len(devs) != 1 {
+		t.Fatalf("unseen offline device appeared: %+v", devs)
+	}
+
+	// A device seen before stays in the list after it goes offline.
+	src.snap = snapshot(now.Add(10*time.Minute), false)
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	devs, _ = st.Devices()
+	if len(devs) != 1 || devs[0].Online {
+		t.Fatalf("seen device should stay listed as offline: %+v", devs)
+	}
+}

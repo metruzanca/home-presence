@@ -127,21 +127,32 @@ func (c *Collector) Poll(ctx context.Context) error {
 	}
 
 	for mac, d := range known {
-		st, hasStation := snap.Stations[mac]
+		station, hasStation := snap.Stations[mac]
+		online := hasStation && station.Online
+		if !online {
+			exists, err := c.st.DeviceExists(mac)
+			if err != nil {
+				return fmt.Errorf("exists %s: %w", mac, err)
+			}
+			if !exists {
+				// The router knows this device, but this service has never
+				// seen it online. Keep it out of the list until it connects.
+				continue
+			}
+		}
 		meta := store.DeviceMeta{
 			MAC: d.MAC, IP: d.IP, Hostname: d.Hostname, Name: d.Name,
 			Vendor: d.Vendor, UIType: d.UIType, UIModel: d.UIModel,
 			FirstSeen: d.FirstSeen, LastActive: d.LastActive,
 		}
 		if hasStation {
-			meta.Band = st.Band
-			meta.Signal = st.Signal
-			meta.LinkRate = st.LinkRate
+			meta.Band = station.Band
+			meta.Signal = station.Signal
+			meta.LinkRate = station.LinkRate
 		}
 		if err := c.st.UpsertDevice(meta, now); err != nil {
 			return fmt.Errorf("upsert %s: %w", mac, err)
 		}
-		online := hasStation && st.Online
 		if _, err := c.st.UpdateDeviceState(mac, online, now, c.grace); err != nil {
 			return fmt.Errorf("state %s: %w", mac, err)
 		}

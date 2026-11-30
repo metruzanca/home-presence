@@ -123,10 +123,11 @@ docker run -d --name home-presence --restart unless-stopped \
 ## First run
 
 1. Open `http://localhost:8080/settings` and add each person.
-2. Open `/devices`. Give each phone an owner, set its kind to `phone`, and tick
-   `presence`. Save.
-3. Assign laptops, TVs, and other devices to a person if you want them shown.
-   They are display-only and never affect presence.
+2. Open `/devices`. Only devices this service has seen online are listed.
+   Give each phone an owner, set its kind to `phone`, and tick `presence`. Save.
+3. Assign laptops, desktops, servers, consoles, TVs, and other devices to a
+   person if you want them shown. They are display-only and never affect
+   presence.
 4. Predictions start after the first complete day and improve over the first
    month. Early estimates are marked as learning and can move a lot.
 

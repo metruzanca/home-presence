@@ -2,7 +2,7 @@
 <div class="page-head">
   <div>
     <h1>Devices</h1>
-    <p class="muted">Assign phones to people. Only phones count toward presence. Laptops, TVs, and other devices are display-only.</p>
+    <p class="muted">Only devices this service has seen online are listed. Assign phones to people; only phones count toward presence. Laptops, desktops, servers, consoles, TVs, and other devices are display-only.</p>
   </div>
 </div>
 
@@ -19,7 +19,7 @@
       <tr class="{{if .Online}}online{{end}}">
         <td>
           <div class="dev-name">{{.Name}}</div>
-          <div class="muted small mono">{{.MAC}}{{if .Kind}} · {{.Kind}}{{end}}</div>
+          <div class="muted small mono">{{.MAC}}{{if .Kind}} · {{humanKind .Kind}}{{end}}</div>
           {{if .Vendor}}<div class="muted small" title="{{.Vendor}}">{{short .Vendor 34}}</div>{{end}}
         </td>
         <td>
@@ -36,7 +36,7 @@
             </select>
             <select name="kind" aria-label="Kind">
               {{range $.Kinds}}
-              <option value="{{.}}" {{if eq . $dev.Kind}}selected{{end}}>{{.}}</option>
+              <option value="{{.}}" {{if eq . $dev.Kind}}selected{{end}}>{{humanKind .}}</option>
               {{end}}
             </select>
             {{if eq .Kind "phone"}}

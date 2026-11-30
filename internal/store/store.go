@@ -132,6 +132,13 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	// Older versions stored every device the router knew about. The device
+	// list should only contain devices this service has seen online. Assigned
+	// devices are kept so an intentional assignment is never lost.
+	if _, err := s.db.Exec(`DELETE FROM devices
+		WHERE last_seen = 0 AND online = 0 AND person_id IS NULL`); err != nil {
+		return fmt.Errorf("prune unseen devices: %w", err)
+	}
 	return nil
 }
 
@@ -467,6 +474,20 @@ func (s *Store) Devices() ([]Device, error) {
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// MarkDeviceSeen records that the service has seen a device online without
+// changing its current state. Used by the demo seeder.
+func (s *Store) MarkDeviceSeen(mac string, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE devices SET last_seen = ? WHERE mac = ?`, at.Unix(), mac)
+	return err
+}
+
+// DeviceExists reports whether this service has stored a device.
+func (s *Store) DeviceExists(mac string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM devices WHERE mac = ?`, mac).Scan(&n)
+	return n > 0, err
 }
 
 // Device returns one device by MAC.
