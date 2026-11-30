@@ -26,8 +26,8 @@
           {{if .Online}}<span class="pill on">online</span>{{else}}<span class="pill off">offline</span>{{end}}
           {{if .Band}}<span class="muted small">{{.Band}}</span>{{end}}
         </td>
-        <td class="mono">{{if eq .Band "Ether"}}<span class="muted">wired</span>{{else if .Signal}}{{.Signal}} dBm{{else}}<span class="muted">-</span>{{end}}</td>
-        <td class="muted small">{{.LastSeen}}</td>
+        <td class="mono nowrap">{{if eq .Band "Ether"}}<span class="muted">wired</span>{{else if .Signal}}{{.Signal}} dBm{{else}}<span class="muted">-</span>{{end}}</td>
+        <td class="muted small nowrap">{{.LastSeen}}</td>
         <td>
           <form class="assign" method="post" action="/devices/{{.MAC}}">
             <select name="person_id" aria-label="Owner">

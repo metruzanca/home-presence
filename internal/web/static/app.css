@@ -186,6 +186,7 @@ p { margin: 0 0 10px; }
 .table.routine td { vertical-align: top; }
 .block { display: inline-block; font-family: var(--mono); font-size: 0.82rem; margin-right: 14px; white-space: nowrap; }
 .away-text { color: var(--amber); }
+.nowrap { white-space: nowrap; }
 
 .devices td:last-child { min-width: 330px; }
 .dev-name { font-weight: 560; }
