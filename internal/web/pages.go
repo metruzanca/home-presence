@@ -124,7 +124,6 @@ type healthView struct {
 type indexData struct {
 	Base
 	People    []personView
-	New       []deviceView
 	Online    int
 	Total     int
 	DataSince string
@@ -200,16 +199,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		ownerNames[p.ID] = p.Name
 	}
 	var (
-		views   []personView
-		newDevs []deviceView
-		online  int
+		views  []personView
+		online int
 	)
 	for _, d := range devices {
 		if d.Online {
 			online++
-		}
-		if d.PersonID == nil && !d.Ignored && d.Kind != "infra" {
-			newDevs = append(newDevs, s.deviceView(d, ownerNames))
 		}
 	}
 	for _, p := range people {
@@ -218,7 +213,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "index.html", indexData{
 		Base:      s.base("Home", "home"),
 		People:    views,
-		New:       newDevs,
 		Online:    online,
 		Total:     len(devices),
 		DataSince: s.dataSince(),

@@ -10,16 +10,6 @@
   </div>
 </div>
 
-{{if .New}}
-<div class="notice">
-  <div>
-    <strong>{{len .New}} unassigned device{{if ne (len .New) 1}}s{{end}}</strong>
-    <span class="muted">Assign them to a person to count toward presence.</span>
-  </div>
-  <a class="btn" href="/devices">Assign</a>
-</div>
-{{end}}
-
 <div class="people">
   {{range .People}}
   <a class="card person state-{{.State}}" href="/person/{{.ID}}">
