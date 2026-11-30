@@ -126,8 +126,8 @@ docker run -d --name home-presence --restart unless-stopped \
    owner, set its kind to `phone`, and tick `presence`. Save.
 3. Leave laptops, TVs, and other infrastructure unassigned or mark them as `infra` without
    presence. They should not keep a person "home".
-4. Wait a week. The routine and predictions appear after about 10 days of data,
-   and get better over the first month.
+4. Predictions start after the first complete day and improve over the first
+   month. Early estimates are marked as learning and can move a lot.
 
 If a phone rotates its private Wi-Fi address, it shows up as a new device.
 Assign the new MAC to the same person; history stays with the person, not the

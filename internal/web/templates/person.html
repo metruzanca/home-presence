@@ -48,15 +48,16 @@
 <div class="grid2">
   <section class="card">
     <h2>Forecast</h2>
-    {{if .Person.Learning}}
-      <p class="muted">Collecting history. A routine and predictions appear after about 10 complete days.</p>
-    {{else if eq .Person.State "away"}}
+    {{if and .Person.Learning (or .Person.Return .Person.NextLeave)}}
+      <div class="warn">Early estimate from {{.Person.Samples}} complete day{{if ne .Person.Samples 1}}s{{end}} of history. It will move as more data arrives.</div>
+    {{end}}
+    {{if eq .Person.State "away"}}
       {{if .Person.Return}}
         <p class="lede">Likely back around <strong>{{.Person.Return.At}}</strong>, usually between {{.Person.Return.Low}} and {{.Person.Return.High}}.</p>
         <p class="muted">{{.Person.Return.Basis}}. Based on {{.Person.Return.Support}} similar returns.</p>
         <span class="conf conf-{{.Person.Return.Confidence}}">{{.Person.Return.Confidence}} confidence</span>
       {{else}}
-        <p class="muted">{{.Person.Note}}</p>
+        <p class="muted">{{if .Person.Learning}}No return estimate yet. It appears after the first complete day of presence.{{else}}{{.Person.Note}}{{end}}</p>
       {{end}}
     {{else if eq .Person.State "home"}}
       {{if .Person.NextLeave}}
@@ -64,7 +65,7 @@
         <p class="muted">{{.Person.NextLeave.Basis}}.</p>
         <span class="conf conf-{{.Person.NextLeave.Confidence}}">{{.Person.NextLeave.Confidence}} confidence</span>
       {{else}}
-        <p class="muted">No departure expected in the next day.</p>
+        <p class="muted">{{if .Person.Learning}}No departure estimate yet. It appears after the first complete day of presence.{{else}}No departure expected in the next day.{{end}}</p>
       {{end}}
     {{else}}
       <p class="muted">{{if .Person.Note}}{{.Person.Note}}{{else}}Assign a device to this person.{{end}}</p>
@@ -109,7 +110,7 @@
     </tbody>
   </table>
   {{else}}
-  <p class="muted">The routine appears after about a week of presence data.</p>
+  <p class="muted">No routine yet. It appears after the first complete days of presence data.</p>
   {{end}}
 </section>
 

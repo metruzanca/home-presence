@@ -29,18 +29,18 @@
           <div>Likely back around <strong>{{.Return.At}}</strong></div>
           <div class="muted small">{{.Return.Low}} to {{.Return.High}} · {{.Return.Support}} similar returns</div>
           <span class="conf conf-{{.Return.Confidence}}">{{.Return.Confidence}} confidence</span>
+          {{if .Learning}}<div class="warn">Early estimate from {{.Samples}} day{{if ne .Samples 1}}s{{end}} of history.</div>{{end}}
         {{else}}
-          <div class="muted small">Not enough history to predict a return yet.</div>
+          <div class="muted small">{{if .Learning}}Collecting history. A return estimate appears after the first complete day.{{else}}Not enough history to predict a return yet.{{end}}</div>
         {{end}}
       {{else if eq .State "home"}}
         <div class="headline">Home{{if .Since}} since {{.Since}}{{end}}</div>
-        {{if .Learning}}
-          <div class="muted small">Collecting history. Predictions appear after about 10 days.</div>
-        {{else if .NextLeave}}
+        {{if .NextLeave}}
           <div>Usually leaves {{if .NextLeave.When}}{{.NextLeave.When}} {{end}}around <strong>{{.NextLeave.At}}</strong></div>
           <div class="muted small">{{.NextLeave.Low}} to {{.NextLeave.High}}</div>
+          {{if .Learning}}<div class="warn">Early estimate from {{.Samples}} day{{if ne .Samples 1}}s{{end}} of history.</div>{{end}}
         {{else}}
-          <div class="muted small">No departure expected in the next day.</div>
+          <div class="muted small">{{if .Learning}}Collecting history. A departure estimate appears after the first complete day.{{else}}No departure expected in the next day.{{end}}</div>
         {{end}}
       {{else}}
         <div class="headline">Unknown</div>

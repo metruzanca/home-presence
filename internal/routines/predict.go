@@ -233,6 +233,9 @@ func (e *Engine) nextLeave(model *PersonModel, now time.Time) *Estimate {
 				high = at.Add(20 * time.Minute)
 			}
 			conf := confidence(len(dep), weightedMAD(dep, med))
+			if model.Learning {
+				conf = "low"
+			}
 			if best == nil || at.Before(best.At) {
 				best = &Estimate{
 					At: at, Low: low, High: high,
