@@ -21,6 +21,7 @@ import (
 	"home-presence/internal/collector"
 	"home-presence/internal/config"
 	"home-presence/internal/devseed"
+	"home-presence/internal/notify"
 	"home-presence/internal/router"
 	"home-presence/internal/routines"
 	"home-presence/internal/store"
@@ -150,6 +151,21 @@ func run() error {
 	}
 
 	engine := routines.New(st, cfg.Location, cfg.MinEpisode)
+
+	var notifier *notify.Notifier
+	if cfg.NotifyRecipient == "" {
+		log.Info("notifications disabled", "reason", "NOTIFY_RECIPIENT not set")
+	} else {
+		n, err := notify.New(st, engine, cfg.Location, cfg.NotifyRecipient, cfg.QuietHours,
+			cfg.LateAfter, cfg.NotifyEarlyLate, cfg.NotifyNewDevices, log)
+		if err != nil {
+			log.Warn("notifications disabled", "err", err)
+		} else {
+			notifier = n
+			log.Info("notifications enabled", "recipient", n.RecipientName(), "quiet_hours", cfg.QuietHours)
+		}
+	}
+
 	col := collector.New(src, st, cfg.PollInterval, cfg.GraceOff, log)
 	col.SetHooks(collector.Hooks{
 		OnPersonChange: func(personID int64, home bool, at time.Time) {
@@ -159,11 +175,24 @@ func run() error {
 					log.Warn("resolve prediction", "person", personID, "err", err)
 				}
 				log.Info("person arrived", "person", personID)
-				return
+			} else {
+				log.Info("person left", "person", personID)
+				if err := engine.RecordAwayPrediction(personID, at); err != nil {
+					log.Warn("record prediction", "person", personID, "err", err)
+				}
 			}
-			log.Info("person left", "person", personID)
-			if err := engine.RecordAwayPrediction(personID, at); err != nil {
-				log.Warn("record prediction", "person", personID, "err", err)
+			if notifier != nil {
+				notifier.OnPersonChange(personID, home, at)
+			}
+		},
+		OnPoll: func() {
+			if notifier != nil {
+				notifier.CheckLate(time.Now())
+			}
+		},
+		OnNewDevice: func(mac string) {
+			if notifier != nil {
+				notifier.OnNewDevice(mac)
 			}
 		},
 	})

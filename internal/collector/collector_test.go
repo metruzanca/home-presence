@@ -124,3 +124,40 @@ func TestUnseenOfflineDevicesStayHidden(t *testing.T) {
 		t.Fatalf("seen device should stay listed as offline: %+v", devs)
 	}
 }
+
+func TestNewDeviceHookSkipsFirstPoll(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().Truncate(time.Second)
+	src := &fakeSource{snap: snapshot(now, true)}
+	col := New(src, st, time.Second, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var seen []string
+	col.SetHooks(Hooks{OnNewDevice: func(mac string) { seen = append(seen, mac) }})
+
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("first poll must not notify: %v", seen)
+	}
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("existing device notified: %v", seen)
+	}
+
+	src.snap = snapshot(now.Add(2*time.Minute), true)
+	src.snap.Devices = append(src.snap.Devices, router.Device{MAC: "aa:00:00:00:00:02", Name: "New"})
+	src.snap.Stations["aa:00:00:00:00:02"] = router.Station{MAC: "aa:00:00:00:00:02", Online: true}
+	if err := col.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0] != "aa:00:00:00:00:02" {
+		t.Fatalf("new device hook = %v", seen)
+	}
+}

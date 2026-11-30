@@ -1,0 +1,42 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Notifications</h1>
+    <p class="muted">Arrivals, departures, late returns, and new devices.</p>
+  </div>
+  {{if .Unread}}
+  <form method="post" action="/notifications/read-all">
+    <button class="btn small" type="submit">Mark all read</button>
+  </form>
+  {{end}}
+</div>
+
+{{if .Notifications}}
+<section class="card notif-list">
+  {{range .Notifications}}
+  <div class="notif {{if .Unread}}unread{{end}} {{if .Quiet}}quiet{{end}}">
+    <span class="notif-kind">{{.KindLabel}}</span>
+    <div class="notif-main">
+      <div class="notif-title"><a href="{{.URL}}">{{.Title}}</a></div>
+      <div class="muted small">{{.Body}}</div>
+      <div class="notif-meta">
+        <span class="muted small">{{.Ago}}</span>
+        {{if .Early}}<span class="conf conf-low">early estimate</span>{{end}}
+        {{if .Quiet}}<span class="muted small">quiet hours</span>{{end}}
+      </div>
+    </div>
+    {{if .Unread}}
+    <form method="post" action="/notifications/{{.ID}}/read">
+      <button class="btn ghost small" type="submit">Mark read</button>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
+</section>
+{{else}}
+<div class="empty">
+  <h2>No notifications yet</h2>
+  <p class="muted">Arrivals, departures, late returns, and new devices will appear here.</p>
+</div>
+{{end}}
+{{end}}

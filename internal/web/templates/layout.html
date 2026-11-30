@@ -13,6 +13,7 @@
   <nav class="nav">
     <a href="/" class="{{if eq .Nav "home"}}active{{end}}">Overview</a>
     <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}">Devices</a>
+    <a href="/notifications" class="{{if eq .Nav "notifications"}}active{{end}}">Notifications<span class="nav-count" data-unread {{if not .Unread}}hidden{{end}}>{{.Unread}}</span></a>
     <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
   </nav>
   <div class="router {{if .Health.OK}}ok{{else}}bad{{end}}" title="{{if .Health.Err}}{{.Health.Err}}{{else}}Last poll {{.Health.Age}} ago{{end}}">

@@ -36,6 +36,11 @@
       dot.classList.toggle("ok", !!state.router.ok);
       dot.classList.toggle("bad", !state.router.ok);
     }
+    const unread = document.querySelector("[data-unread]");
+    if (unread && typeof state.notifications_unread === "number") {
+      unread.textContent = state.notifications_unread;
+      unread.hidden = state.notifications_unread === 0;
+    }
   }
 
   // Refresh relative times in the footer and router pill every 30s.

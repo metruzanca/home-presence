@@ -21,6 +21,7 @@ type Source interface {
 type Hooks struct {
 	OnPoll         func()
 	OnPersonChange func(personID int64, home bool, at time.Time)
+	OnNewDevice    func(mac string)
 }
 
 // Collector polls a Source on an interval.
@@ -32,15 +33,16 @@ type Collector struct {
 	log      *slog.Logger
 	hooks    Hooks
 
-	mu       sync.Mutex
-	failures int
-	lastErr  string
-	lastOK   time.Time
+	mu        sync.Mutex
+	failures  int
+	lastErr   string
+	lastOK    time.Time
+	firstPoll bool
 }
 
 // New builds a collector.
 func New(src Source, st *store.Store, interval, grace time.Duration, log *slog.Logger) *Collector {
-	return &Collector{src: src, st: st, interval: interval, grace: grace, log: log}
+	return &Collector{src: src, st: st, interval: interval, grace: grace, log: log, firstPoll: true}
 }
 
 // SetHooks installs callbacks.
@@ -129,16 +131,14 @@ func (c *Collector) Poll(ctx context.Context) error {
 	for mac, d := range known {
 		station, hasStation := snap.Stations[mac]
 		online := hasStation && station.Online
-		if !online {
-			exists, err := c.st.DeviceExists(mac)
-			if err != nil {
-				return fmt.Errorf("exists %s: %w", mac, err)
-			}
-			if !exists {
-				// The router knows this device, but this service has never
-				// seen it online. Keep it out of the list until it connects.
-				continue
-			}
+		exists, err := c.st.DeviceExists(mac)
+		if err != nil {
+			return fmt.Errorf("exists %s: %w", mac, err)
+		}
+		if !online && !exists {
+			// The router knows this device, but this service has never seen
+			// it online. Keep it out of the list until it connects.
+			continue
 		}
 		ip := d.IP
 		if ip == "" && hasStation {
@@ -160,6 +160,9 @@ func (c *Collector) Poll(ctx context.Context) error {
 		if _, err := c.st.UpdateDeviceState(mac, online, now, c.grace); err != nil {
 			return fmt.Errorf("state %s: %w", mac, err)
 		}
+		if online && !exists && !c.firstPoll && c.hooks.OnNewDevice != nil {
+			c.hooks.OnNewDevice(mac)
+		}
 	}
 
 	people, err := c.st.People()
@@ -177,6 +180,7 @@ func (c *Collector) Poll(ctx context.Context) error {
 	}
 
 	_ = c.st.LogPoll(now, true, len(known), len(snap.Stations), "")
+	c.firstPoll = false
 	if c.hooks.OnPoll != nil {
 		c.hooks.OnPoll()
 	}

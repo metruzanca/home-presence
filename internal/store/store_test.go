@@ -283,3 +283,55 @@ func TestUnseenDevicesArePrunedAtStartup(t *testing.T) {
 		t.Fatalf("devices = %d, want 2: %+v", len(devs), devs)
 	}
 }
+
+func TestNotifications(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Truncate(time.Second)
+
+	n := Notification{
+		EventKey: "late:1:100", Kind: "late", Title: "Jen is late",
+		Body: "Expected 17:40", URL: "/person/2", Priority: "high", CreatedAt: now,
+	}
+	inserted, err := s.AddNotification(n)
+	if err != nil || !inserted {
+		t.Fatalf("insert: inserted=%v err=%v", inserted, err)
+	}
+	inserted, err = s.AddNotification(n)
+	if err != nil || inserted {
+		t.Fatalf("duplicate should be ignored: inserted=%v err=%v", inserted, err)
+	}
+
+	list, err := s.Notifications(10, false)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list = %+v err=%v", list, err)
+	}
+	if list[0].Title != "Jen is late" || list[0].ReadAt != nil {
+		t.Fatalf("unexpected row: %+v", list[0])
+	}
+	count, err := s.NotificationUnreadCount()
+	if err != nil || count != 1 {
+		t.Fatalf("unread = %d err=%v", count, err)
+	}
+	if err := s.MarkNotificationRead(list[0].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ = s.NotificationUnreadCount(); count != 0 {
+		t.Fatalf("unread after read = %d", count)
+	}
+	if unread, _ := s.Notifications(10, true); len(unread) != 0 {
+		t.Fatalf("unread list should be empty: %+v", unread)
+	}
+
+	if _, err := s.AddNotification(Notification{EventKey: "new:aa", Kind: "new_device", Title: "New", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ = s.NotificationUnreadCount(); count != 1 {
+		t.Fatalf("unread = %d, want 1", count)
+	}
+	if err := s.MarkAllNotificationsRead(now); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ = s.NotificationUnreadCount(); count != 0 {
+		t.Fatalf("unread after read all = %d", count)
+	}
+}

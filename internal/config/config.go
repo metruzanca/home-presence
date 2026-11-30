@@ -33,6 +33,14 @@ type Config struct {
 	DevMock bool
 	DevSeed bool
 
+	// Notifications. An empty recipient disables notification generation.
+	NotifyRecipient  string
+	QuietHours       string
+	LateAfter        time.Duration
+	NotifyEarlyLate  bool
+	NotifyNewDevices bool
+	DashboardURL     string
+
 	LogLevel string
 }
 
@@ -54,6 +62,13 @@ func Load() (*Config, error) {
 		LogLevel:       env("LOG_LEVEL", "info"),
 		DevMock:        envBool("DEV_MOCK", false),
 		DevSeed:        envBool("DEV_SEED", false),
+
+		NotifyRecipient:  env("NOTIFY_RECIPIENT", ""),
+		QuietHours:       env("QUIET_HOURS", ""),
+		LateAfter:        envDuration("LATE_AFTER", 15*time.Minute),
+		NotifyEarlyLate:  envBool("NOTIFY_EARLY_LATE", true),
+		NotifyNewDevices: envBool("NOTIFY_NEW_DEVICES", true),
+		DashboardURL:     env("DASHBOARD_URL", ""),
 	}
 
 	c.RouterPassword = os.Getenv("ROUTER_PASSWORD")
@@ -73,6 +88,9 @@ func Load() (*Config, error) {
 
 	if c.PollInterval < 5*time.Second {
 		return nil, fmt.Errorf("POLL_INTERVAL must be at least 5s")
+	}
+	if c.LateAfter < time.Minute {
+		c.LateAfter = 15 * time.Minute
 	}
 	return c, nil
 }

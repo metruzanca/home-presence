@@ -51,6 +51,14 @@ the later-return distribution and the dashboard says they are running late.
 Predictions are stored when they are made and scored when the person returns,
 so each person's page reports the average error over recent returns.
 
+**Notifications.** The dashboard has a Notifications tab for arrivals,
+departures, late returns, and new devices. The feed is filtered around one
+recipient person: events about other people are only recorded while the
+recipient is away. Late alerts fire 15 minutes after the expected window.
+New-device alerts only fire for stable, named devices, so randomized phone
+addresses are ignored. Quiet hours still record events, but mark them as quiet
+and keep them out of any future push delivery.
+
 ## Local demo
 
 No router needed. The demo seed creates two people, their phones, and eight
@@ -85,6 +93,12 @@ All settings are environment variables.
 | `MIN_EPISODE` | `20m` | Trips shorter than this are ignored by the model |
 | `HISTORY_DAYS` | `120` | Days of interval history kept, pruned daily |
 | `API_TOKEN` | empty | Bearer token required for mutating endpoints |
+| `NOTIFY_RECIPIENT` | empty | Person name or ID used for notification rules; empty disables notifications |
+| `QUIET_HOURS` | empty | Local quiet window, for example `22:00-07:00` |
+| `LATE_AFTER` | `15m` | Grace after the expected return window before a late alert |
+| `NOTIFY_EARLY_LATE` | `true` | Record late events while the model is still learning |
+| `NOTIFY_NEW_DEVICES` | `true` | Record new stable, named devices |
+| `DASHBOARD_URL` | empty | Reserved for absolute links in a future push channel |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `DEV_MOCK` | `false` | Use the synthetic router |
 | `DEV_SEED` | `false` | Seed demo people and history |
@@ -130,6 +144,9 @@ docker run -d --name home-presence --restart unless-stopped \
    presence.
 4. Predictions start after the first complete day and improve over the first
    month. Early estimates are marked as learning and can move a lot.
+5. Notifications appear on the Notifications tab once `NOTIFY_RECIPIENT` is set.
+   Arrivals and departures of other people are only recorded while the
+   recipient is away.
 
 If a phone rotates its private Wi-Fi address, it shows up as a new device.
 Assign the new MAC to the same person; history stays with the person, not the
@@ -143,6 +160,10 @@ Read-only endpoints need no credentials. Mutating endpoints require
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/state` | Current people, devices, predictions, router health |
+| GET | `/api/notifications` | Notification feed, newest first |
+| GET | `/api/notifications/count` | Unread notification count |
+| POST | `/api/notifications/read-all` | Mark all notifications read |
+| POST | `/api/notifications/{id}/read` | Mark one notification read |
 | GET | `/api/people/{id}/routines` | Learned day types, blocks, medians |
 | GET | `/api/people/{id}/predictions` | Stored predictions and scores |
 | POST | `/api/people` | `{"name":"Alice","color":"#5b8def"}` |

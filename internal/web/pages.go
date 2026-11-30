@@ -132,6 +132,23 @@ type indexData struct {
 	DataSince string
 }
 
+type notificationsData struct {
+	Base
+	Notifications []notificationView
+}
+
+type notificationView struct {
+	ID        int64
+	KindLabel string
+	Title     string
+	Body      string
+	URL       string
+	Ago       string
+	Early     bool
+	Quiet     bool
+	Unread    bool
+}
+
 type personData struct {
 	Base
 	Person personView
@@ -158,10 +175,15 @@ type Base struct {
 	Now    time.Time
 	TZ     string
 	Health healthView
+	Unread int
 }
 
 func (s *Server) base(title, nav string) Base {
-	return Base{Title: title, Nav: nav, Now: time.Now().In(s.loc), TZ: s.loc.String(), Health: s.health()}
+	b := Base{Title: title, Nav: nav, Now: time.Now().In(s.loc), TZ: s.loc.String(), Health: s.health()}
+	if n, err := s.st.NotificationUnreadCount(); err == nil {
+		b.Unread = n
+	}
+	return b
 }
 
 func (s *Server) health() healthView {
@@ -254,6 +276,60 @@ var deviceKinds = []string{
 	"phone", "tablet", "laptop", "desktop", "server", "console",
 	"tv", "speaker", "camera", "printer", "nas", "router", "iot",
 	"infra", "unknown",
+}
+
+func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
+	list, err := s.st.Notifications(100, false)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	views := make([]notificationView, 0, len(list))
+	for _, n := range list {
+		views = append(views, notificationView{
+			ID: n.ID, KindLabel: notificationKind(n.Kind), Title: n.Title, Body: n.Body,
+			URL: n.URL, Ago: s.rel(n.CreatedAt), Early: n.Early, Quiet: n.Quiet, Unread: n.ReadAt == nil,
+		})
+	}
+	s.render(w, "notifications.html", notificationsData{
+		Base: s.base("Notifications", "notifications"), Notifications: views,
+	})
+}
+
+func (s *Server) handleNotificationsReadAll(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.MarkAllNotificationsRead(time.Now()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	http.Redirect(w, r, "/notifications", http.StatusSeeOther)
+}
+
+func (s *Server) handleNotificationRead(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.st.MarkNotificationRead(id, time.Now()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	http.Redirect(w, r, "/notifications", http.StatusSeeOther)
+}
+
+func notificationKind(kind string) string {
+	switch kind {
+	case "arrived":
+		return "Arrived"
+	case "left":
+		return "Left"
+	case "late":
+		return "Late"
+	case "new_device":
+		return "New device"
+	default:
+		return kind
+	}
 }
 
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {

@@ -39,7 +39,7 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 		st: st, engine: engine, col: col, cfg: cfg, loc: cfg.Location,
 		log: log, tmpl: map[string]*template.Template{},
 	}
-	pages := []string{"index.html", "person.html", "devices.html", "settings.html"}
+	pages := []string{"index.html", "person.html", "devices.html", "settings.html", "notifications.html"}
 	for _, page := range pages {
 		funcs := template.FuncMap{
 			"clock":     s.clock,
@@ -76,12 +76,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /person/{id}", s.handlePerson)
 	mux.HandleFunc("GET /devices", s.handleDevices)
 	mux.HandleFunc("GET /settings", s.handleSettings)
+	mux.HandleFunc("GET /notifications", s.handleNotifications)
+	mux.HandleFunc("POST /notifications/read-all", s.handleNotificationsReadAll)
+	mux.HandleFunc("POST /notifications/{id}/read", s.handleNotificationRead)
 
 	mux.HandleFunc("POST /devices/{mac}", s.withToken(s.handleAssignDevice))
 	mux.HandleFunc("POST /people", s.withToken(s.handleCreatePerson))
 	mux.HandleFunc("POST /people/{id}/delete", s.withToken(s.handleDeletePerson))
 
 	mux.HandleFunc("GET /api/state", s.handleAPIState)
+	mux.HandleFunc("GET /api/notifications", s.handleAPINotifications)
+	mux.HandleFunc("GET /api/notifications/count", s.handleAPINotificationCount)
+	mux.HandleFunc("POST /api/notifications/read-all", s.withToken(s.handleAPINotificationsReadAll))
+	mux.HandleFunc("POST /api/notifications/{id}/read", s.withToken(s.handleAPINotificationRead))
 	mux.HandleFunc("GET /api/people/{id}/routines", s.handleAPIRoutines)
 	mux.HandleFunc("GET /api/people/{id}/predictions", s.handleAPIPredictions)
 	mux.HandleFunc("POST /api/devices/{mac}", s.withToken(s.handleAPIAssignDevice))

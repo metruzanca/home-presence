@@ -126,6 +126,23 @@ CREATE TABLE IF NOT EXISTS kv (
 	k TEXT PRIMARY KEY,
 	v TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	event_key  TEXT NOT NULL UNIQUE,
+	kind       TEXT NOT NULL,
+	person_id  INTEGER,
+	device_mac TEXT NOT NULL DEFAULT '',
+	title      TEXT NOT NULL,
+	body       TEXT NOT NULL,
+	url        TEXT NOT NULL DEFAULT '',
+	priority   TEXT NOT NULL DEFAULT 'default',
+	early      INTEGER NOT NULL DEFAULT 0,
+	quiet      INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	read_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS notifications_created ON notifications(created_at);
 `
 
 func (s *Store) migrate() error {
@@ -744,6 +761,109 @@ func (s *Store) LastPoll() (PollStatus, error) {
 	return p, err
 }
 
+// Notification is an in-app notification shown in the dashboard feed.
+type Notification struct {
+	ID        int64      `json:"id"`
+	EventKey  string     `json:"-"`
+	Kind      string     `json:"kind"`
+	PersonID  *int64     `json:"person_id,omitempty"`
+	DeviceMAC string     `json:"device_mac,omitempty"`
+	Title     string     `json:"title"`
+	Body      string     `json:"body"`
+	URL       string     `json:"url,omitempty"`
+	Priority  string     `json:"priority"`
+	Early     bool       `json:"early"`
+	Quiet     bool       `json:"quiet"`
+	CreatedAt time.Time  `json:"created_at"`
+	ReadAt    *time.Time `json:"read_at,omitempty"`
+}
+
+// AddNotification inserts a notification unless its event key already exists.
+// It returns true when a new row was written.
+func (s *Store) AddNotification(n Notification) (bool, error) {
+	if n.EventKey == "" {
+		return false, fmt.Errorf("notification event key is empty")
+	}
+	if n.Priority == "" {
+		n.Priority = "default"
+	}
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now()
+	}
+	var pid any
+	if n.PersonID != nil {
+		pid = *n.PersonID
+	}
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO notifications
+		(event_key, kind, person_id, device_mac, title, body, url, priority, early, quiet, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		n.EventKey, n.Kind, pid, n.DeviceMAC, n.Title, n.Body, n.URL, n.Priority,
+		boolInt(n.Early), boolInt(n.Quiet), n.CreatedAt.Unix())
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows > 0, err
+}
+
+// Notifications returns the newest notifications.
+func (s *Store) Notifications(limit int, unreadOnly bool) ([]Notification, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	q := `SELECT id, event_key, kind, person_id, device_mac, title, body, url, priority,
+		early, quiet, created_at, read_at FROM notifications`
+	if unreadOnly {
+		q += ` WHERE read_at IS NULL`
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
+	rows, err := s.db.Query(q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Notification
+	for rows.Next() {
+		var n Notification
+		var person, read sql.NullInt64
+		var early, quiet int
+		var created int64
+		if err := rows.Scan(&n.ID, &n.EventKey, &n.Kind, &person, &n.DeviceMAC, &n.Title,
+			&n.Body, &n.URL, &n.Priority, &early, &quiet, &created, &read); err != nil {
+			return nil, err
+		}
+		n.PersonID = nullInt64Ptr(person)
+		n.Early = early == 1
+		n.Quiet = quiet == 1
+		n.CreatedAt = time.Unix(created, 0)
+		if read.Valid {
+			t := time.Unix(read.Int64, 0)
+			n.ReadAt = &t
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// NotificationUnreadCount returns the number of unread notifications.
+func (s *Store) NotificationUnreadCount() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE read_at IS NULL`).Scan(&n)
+	return n, err
+}
+
+// MarkNotificationRead marks one notification as read.
+func (s *Store) MarkNotificationRead(id int64, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL`, at.Unix(), id)
+	return err
+}
+
+// MarkAllNotificationsRead marks every notification as read.
+func (s *Store) MarkAllNotificationsRead(at time.Time) error {
+	_, err := s.db.Exec(`UPDATE notifications SET read_at = ? WHERE read_at IS NULL`, at.Unix())
+	return err
+}
+
 // Prune deletes closed intervals and old predictions before cutoff.
 func (s *Store) Prune(cutoff time.Time) error {
 	s.mu.Lock()
@@ -753,6 +873,7 @@ func (s *Store) Prune(cutoff time.Time) error {
 		`DELETE FROM person_intervals WHERE end_ts IS NOT NULL AND end_ts < ?`,
 		`DELETE FROM predictions WHERE made_at < ?`,
 		`DELETE FROM poll_log WHERE ts < ?`,
+		`DELETE FROM notifications WHERE created_at < ?`,
 	}
 	for _, q := range statements {
 		if _, err := s.db.Exec(q, cutoff.Unix()); err != nil {
