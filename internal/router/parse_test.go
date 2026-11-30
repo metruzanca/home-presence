@@ -28,7 +28,7 @@ const owlFixture = `addROD("known_device_list", {"known_devices":[
  {"mac":"11-22-33-44-55-66","ip":"192.168.1.60","hostname":"laptop","name":"MacBook","mac_vendor":"Apple","ui_type":"laptop","time_first_seen":"1700000000","time_last_active":"1700000000"}
 ]});
 addROD("dump_toplogy_station_info", {"stations":[
- {"station_mac":"aa:bb:cc:dd:ee:ff","online":"1","connect_type":"5G","signal_strength":"-52","snr":"41","link_rate":"866 Mbps","last_connect":"1700003400"},
+ {"station_mac":"aa:bb:cc:dd:ee:ff","online":"1","station_ip":"192.168.1.50","connect_type":"5G","signal_strength":"-52","snr":"41","link_rate":"866 Mbps","last_connect":"1700003400"},
  {"station_mac":"11:22:33:44:55:66","online":"0","connect_type":"2.4G","signal_strength":"-70","snr":"20","link_rate":"72 Mbps"}
 ]});
 addROD("something_else", {"a":1});
@@ -61,6 +61,9 @@ func TestParseOwl(t *testing.T) {
 	}
 	if got := intOf(stations[0], "signal_strength"); got != -52 {
 		t.Fatalf("signal = %d, want -52", got)
+	}
+	if got := strOf(stations[0], "station_ip"); got != "192.168.1.50" {
+		t.Fatalf("station ip = %q, want 192.168.1.50", got)
 	}
 }
 

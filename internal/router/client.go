@@ -60,6 +60,7 @@ type Device struct {
 // Station is one associated station from dump_toplogy_station_info.
 type Station struct {
 	MAC         string
+	IP          string
 	Online      bool
 	Band        string
 	Signal      int
@@ -379,6 +380,7 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 		}
 		snap.Stations[mac] = Station{
 			MAC:         mac,
+			IP:          strOf(s, "station_ip"),
 			Online:      boolOf(s, "online"),
 			Band:        strOf(s, "connect_type"),
 			Signal:      intOf(s, "signal_strength"),

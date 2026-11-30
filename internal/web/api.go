@@ -24,6 +24,7 @@ type apiEstimate struct {
 
 type apiDevice struct {
 	MAC      string `json:"mac"`
+	IP       string `json:"ip,omitempty"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 	Vendor   string `json:"vendor,omitempty"`
@@ -143,7 +144,7 @@ func (s *Server) apiEst(e *routines.Estimate) *apiEstimate {
 
 func (s *Server) apiDev(d store.Device, owners map[int64]string) apiDevice {
 	out := apiDevice{
-		MAC: d.MAC, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, OwnerID: d.PersonID,
+		MAC: d.MAC, IP: d.IP, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, OwnerID: d.PersonID,
 		Online: d.Online, Band: d.Band, Signal: d.Signal,
 		Presence: d.CountsForPresence(),
 	}

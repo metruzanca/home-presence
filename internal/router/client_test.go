@@ -77,7 +77,7 @@ func TestSnapshotFlow(t *testing.T) {
 		t.Fatalf("devices = %d, want 2", len(snap.Devices))
 	}
 	st, ok := snap.Stations["aa:bb:cc:dd:ee:ff"]
-	if !ok || !st.Online || st.Band != "5G" {
+	if !ok || !st.Online || st.Band != "5G" || st.IP != "192.168.1.50" {
 		t.Fatalf("unexpected station: %+v", st)
 	}
 	if c.Session() != "session-ok" {

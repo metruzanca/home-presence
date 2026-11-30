@@ -26,6 +26,7 @@ type estimateView struct {
 
 type deviceView struct {
 	MAC      string
+	IP       string
 	Name     string
 	Kind     string
 	Vendor   string
@@ -316,7 +317,7 @@ func (s *Server) deviceView(d store.Device, owners map[int64]string) deviceView 
 	}
 	presence := d.CountsForPresence()
 	return deviceView{
-		MAC: d.MAC, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, Owner: owner, OwnerID: ownerID,
+		MAC: d.MAC, IP: d.IP, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, Owner: owner, OwnerID: ownerID,
 		Online: d.Online, Band: d.Band, Signal: d.Signal,
 		LastSeen: s.rel(d.LastSeen), Presence: presence,
 	}

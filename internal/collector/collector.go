@@ -140,8 +140,12 @@ func (c *Collector) Poll(ctx context.Context) error {
 				continue
 			}
 		}
+		ip := d.IP
+		if ip == "" && hasStation {
+			ip = station.IP
+		}
 		meta := store.DeviceMeta{
-			MAC: d.MAC, IP: d.IP, Hostname: d.Hostname, Name: d.Name,
+			MAC: d.MAC, IP: ip, Hostname: d.Hostname, Name: d.Name,
 			Vendor: d.Vendor, UIType: d.UIType, UIModel: d.UIModel,
 			FirstSeen: d.FirstSeen, LastActive: d.LastActive,
 		}
