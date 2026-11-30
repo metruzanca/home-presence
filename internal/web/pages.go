@@ -170,16 +170,17 @@ type settingsData struct {
 
 // Base is shared template data.
 type Base struct {
-	Title  string
-	Nav    string
-	Now    time.Time
-	TZ     string
-	Health healthView
-	Unread int
+	Title        string
+	Nav          string
+	Now          time.Time
+	TZ           string
+	Health       healthView
+	Unread       int
+	AssetVersion string
 }
 
 func (s *Server) base(title, nav string) Base {
-	b := Base{Title: title, Nav: nav, Now: time.Now().In(s.loc), TZ: s.loc.String(), Health: s.health()}
+	b := Base{Title: title, Nav: nav, Now: time.Now().In(s.loc), TZ: s.loc.String(), Health: s.health(), AssetVersion: s.assetVersion}
 	if n, err := s.st.NotificationUnreadCount(); err == nil {
 		b.Unread = n
 	}

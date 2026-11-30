@@ -13,7 +13,7 @@
     if (document.hidden) return;
     let state;
     try {
-      const res = await fetch("/api/state", { headers: { Accept: "application/json" } });
+      const res = await fetch("/api/state", { headers: { Accept: "application/json" }, cache: "no-store" });
       if (!res.ok) return;
       state = await res.json();
     } catch (e) {
@@ -36,10 +36,19 @@
       dot.classList.toggle("ok", !!state.router.ok);
       dot.classList.toggle("bad", !state.router.ok);
     }
-    const unread = document.querySelector("[data-unread]");
-    if (unread && typeof state.notifications_unread === "number") {
-      unread.textContent = state.notifications_unread;
-      unread.hidden = state.notifications_unread === 0;
+    const link = document.querySelector("[data-notifications-link]");
+    if (link && typeof state.notifications_unread === "number") {
+      let badge = link.querySelector(".nav-count");
+      if (state.notifications_unread > 0) {
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "nav-count";
+          link.appendChild(badge);
+        }
+        badge.textContent = state.notifications_unread;
+      } else if (badge) {
+        badge.remove();
+      }
     }
   }
 

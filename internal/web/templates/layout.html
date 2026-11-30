@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>{{.Title}} · Home Presence</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body>
 <header class="topbar">
@@ -13,7 +13,7 @@
   <nav class="nav">
     <a href="/" class="{{if eq .Nav "home"}}active{{end}}">Overview</a>
     <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}">Devices</a>
-    <a href="/notifications" class="{{if eq .Nav "notifications"}}active{{end}}">Notifications<span class="nav-count" data-unread {{if not .Unread}}hidden{{end}}>{{.Unread}}</span></a>
+    <a href="/notifications" data-notifications-link class="{{if eq .Nav "notifications"}}active{{end}}">Notifications{{if .Unread}}<span class="nav-count">{{.Unread}}</span>{{end}}</a>
     <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
   </nav>
   <div class="router {{if .Health.OK}}ok{{else}}bad{{end}}" title="{{if .Health.Err}}{{.Health.Err}}{{else}}Last poll {{.Health.Age}} ago{{end}}">
@@ -27,6 +27,6 @@
   <span>{{.Now.Format "Mon 2 Jan 15:04"}} · {{.TZ}}</span>
   <span>polling every {{.Health.PollSeconds}}s · home-presence</span>
 </footer>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v={{.AssetVersion}}"></script>
 </body>
 </html>{{end}}

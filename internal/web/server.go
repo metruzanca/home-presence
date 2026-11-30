@@ -2,7 +2,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -23,14 +25,14 @@ var assets embed.FS
 
 // Server holds the HTTP dependencies.
 type Server struct {
-	st      *store.Store
-	engine  *routines.Engine
-	col     *collector.Collector
-	cfg     *config.Config
-	loc     *time.Location
-	log     *slog.Logger
-	tmpl    map[string]*template.Template
-	started time.Time
+	st           *store.Store
+	engine       *routines.Engine
+	col          *collector.Collector
+	cfg          *config.Config
+	loc          *time.Location
+	log          *slog.Logger
+	tmpl         map[string]*template.Template
+	assetVersion string
 }
 
 // New builds a Server.
@@ -39,6 +41,10 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 		st: st, engine: engine, col: col, cfg: cfg, loc: cfg.Location,
 		log: log, tmpl: map[string]*template.Template{},
 	}
+	js, _ := assets.ReadFile("static/app.js")
+	css, _ := assets.ReadFile("static/app.css")
+	sum := sha256.Sum256(append(js, css...))
+	s.assetVersion = hex.EncodeToString(sum[:])[:8]
 	pages := []string{"index.html", "person.html", "devices.html", "settings.html", "notifications.html"}
 	for _, page := range pages {
 		funcs := template.FuncMap{
@@ -70,7 +76,12 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	static, _ := fs.Sub(assets, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
+	staticServer := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Browsers otherwise keep an old app.js after a deploy.
+		w.Header().Set("Cache-Control", "no-cache")
+		staticServer.ServeHTTP(w, r)
+	}))
 
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /person/{id}", s.handlePerson)
@@ -123,6 +134,7 @@ func (s *Server) render(w http.ResponseWriter, page string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	if err := t.ExecuteTemplate(w, "layout", data); err != nil {
 		s.log.Error("render", "page", page, "err", err)
 	}
@@ -221,6 +233,7 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 // writeJSON writes v as JSON.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
