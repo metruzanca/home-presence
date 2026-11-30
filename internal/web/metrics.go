@@ -17,7 +17,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		if d.Online {
 			online++
 		}
-		if d.PersonID != nil && !d.Ignored && d.Kind != "infra" {
+		if d.CountsForPresence() {
 			assigned++
 		}
 	}

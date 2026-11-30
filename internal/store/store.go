@@ -157,6 +157,15 @@ type Device struct {
 	Ignored     bool
 }
 
+// PresenceKind is the only device kind that decides home/away. Phones travel
+// with people; laptops and other devices can stay associated while asleep.
+const PresenceKind = "phone"
+
+// CountsForPresence reports whether the device is used to decide presence.
+func (d Device) CountsForPresence() bool {
+	return d.PersonID != nil && d.Kind == PresenceKind && !d.Ignored
+}
+
 // DisplayName prefers a meaningful router name, then the hostname, then MAC.
 func (d Device) DisplayName() string {
 	name := strings.TrimSpace(d.Name)
@@ -313,8 +322,8 @@ func closeInterval(tx *sql.Tx, table, keyCol, key string, end time.Time) error {
 	return err
 }
 
-// UpdatePersonState recomputes a person's presence from their devices and
-// records a transition when it changes. home is the resolved state.
+// UpdatePersonState recomputes a person's presence from their presence phones
+// and records a transition when it changes. home is the resolved state.
 func (s *Store) UpdatePersonState(personID int64, now time.Time) (changed bool, home bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -326,12 +335,12 @@ func (s *Store) UpdatePersonState(personID int64, now time.Time) (changed bool, 
 
 	var assigned, online int
 	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(online),0) FROM devices
-		WHERE person_id = ? AND ignored = 0 AND kind != 'infra'`, personID).Scan(&assigned, &online); err != nil {
+		WHERE person_id = ? AND kind = ? AND ignored = 0`, personID, PresenceKind).Scan(&assigned, &online); err != nil {
 		return false, false, err
 	}
 	if assigned == 0 {
-		// No devices means no opinion: close any open interval but do not
-		// invent an away state.
+		// No presence phone means no opinion: close any open interval but do
+		// not invent an away state.
 		if err := closeInterval(tx, "person_intervals", "person_id", fmt.Sprint(personID), now); err != nil {
 			return false, false, err
 		}
@@ -346,7 +355,7 @@ func (s *Store) UpdatePersonState(personID int64, now time.Time) (changed bool, 
 		// recorded departure is not biased by the grace period.
 		var lastSeen sql.NullInt64
 		if err := tx.QueryRow(`SELECT MAX(last_seen) FROM devices
-			WHERE person_id = ? AND ignored = 0 AND kind != 'infra'`, personID).Scan(&lastSeen); err != nil {
+			WHERE person_id = ? AND kind = ? AND ignored = 0`, personID, PresenceKind).Scan(&lastSeen); err != nil {
 			return false, home, err
 		}
 		if lastSeen.Valid && lastSeen.Int64 > 0 {

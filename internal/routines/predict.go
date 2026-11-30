@@ -54,7 +54,7 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 	home, since, known := presence.Current(intervals, now)
 	if !known {
 		res.State = "unknown"
-		res.Note = "no devices assigned yet"
+		res.Note = "no presence phone enabled"
 		return res, nil
 	}
 	res.Since = since

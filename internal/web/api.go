@@ -145,7 +145,7 @@ func (s *Server) apiDev(d store.Device, owners map[int64]string) apiDevice {
 	out := apiDevice{
 		MAC: d.MAC, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, OwnerID: d.PersonID,
 		Online: d.Online, Band: d.Band, Signal: d.Signal,
-		Presence: d.PersonID != nil && !d.Ignored && d.Kind != "infra",
+		Presence: d.CountsForPresence(),
 	}
 	if d.PersonID != nil {
 		out.Owner = owners[*d.PersonID]
@@ -288,7 +288,11 @@ func (s *Server) handleAPIAssignDevice(w http.ResponseWriter, r *http.Request) {
 	if body.Presence != nil {
 		presence = *body.Presence
 	}
-	if err := s.st.SetDeviceOwner(mac, body.PersonID, kind, !presence); err != nil {
+	ignored := true
+	if kind == store.PresenceKind {
+		ignored = !presence
+	}
+	if err := s.st.SetDeviceOwner(mac, body.PersonID, kind, ignored); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

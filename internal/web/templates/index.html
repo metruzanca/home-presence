@@ -56,8 +56,14 @@
     {{end}}
 
     <div class="chips">
-      {{range .Devices}}<span class="chip {{if .Online}}on{{else}}off{{end}}">{{.Name}}</span>{{end}}
+      {{range .PresenceDevices}}<span class="chip {{if .Online}}on{{else}}off{{end}}">{{.Name}}</span>{{else}}<span class="muted small">No presence phone</span>{{end}}
     </div>
+    {{if .OtherDevices}}
+    <div class="chips other">
+      <span class="chip-label">Also</span>
+      {{range .OtherDevices}}<span class="chip display {{if .Online}}on{{else}}off{{end}}" title="Display only, not used for presence">{{.Name}}</span>{{end}}
+    </div>
+    {{end}}
   </a>
   {{end}}
 </div>

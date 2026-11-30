@@ -20,8 +20,9 @@ A departure is only recorded after the device has been offline for
 recorded departure time is the last poll where the device was seen, not the
 end of the grace period. Only state changes are written to SQLite.
 
-A person is home when any of their presence devices is online. Assign phones or
-tablets, and leave laptops, TVs, and infrastructure out of presence.
+A person is home when their phone is online. Only phones count toward presence.
+Laptops, TVs, tablets, and other devices can be assigned for display, but they
+never change home or away.
 
 **Routines.** Presence is turned into a "probability home" curve per weekday at
 5-minute resolution, weighted toward recent weeks (3-week half-life) and
@@ -122,10 +123,10 @@ docker run -d --name home-presence --restart unless-stopped \
 ## First run
 
 1. Open `http://localhost:8080/settings` and add each person.
-2. Open `/devices`. New devices are flagged as unassigned. Give each phone an
-   owner, set its kind to `phone`, and tick `presence`. Save.
-3. Leave laptops, TVs, and other infrastructure unassigned or mark them as `infra` without
-   presence. They should not keep a person "home".
+2. Open `/devices`. Give each phone an owner, set its kind to `phone`, and tick
+   `presence`. Save.
+3. Assign laptops, TVs, and other devices to a person if you want them shown.
+   They are display-only and never affect presence.
 4. Predictions start after the first complete day and improve over the first
    month. Early estimates are marked as learning and can move a lot.
 

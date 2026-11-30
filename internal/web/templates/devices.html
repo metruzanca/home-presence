@@ -2,7 +2,7 @@
 <div class="page-head">
   <div>
     <h1>Devices</h1>
-    <p class="muted">Assign phones to people. Only phones and tablets should count toward presence; laptops and infrastructure stay ignored.</p>
+    <p class="muted">Assign phones to people. Only phones count toward presence. Laptops, TVs, and other devices are display-only.</p>
   </div>
 </div>
 
@@ -39,7 +39,11 @@
               <option value="{{.}}" {{if eq . $dev.Kind}}selected{{end}}>{{.}}</option>
               {{end}}
             </select>
+            {{if eq .Kind "phone"}}
             <label class="check"><input type="checkbox" name="presence" {{if .Presence}}checked{{end}}> presence</label>
+            {{else}}
+            <span class="muted small" title="Shown on the dashboard, never used for presence">display only</span>
+            {{end}}
             <button class="btn small" type="submit">Save</button>
           </form>
         </td>

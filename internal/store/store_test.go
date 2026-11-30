@@ -153,3 +153,75 @@ func TestIgnoredDeviceDoesNotCount(t *testing.T) {
 		t.Fatal("an ignored device must not make the person home")
 	}
 }
+
+func TestOnlyPhonesCountForPresence(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Add(-time.Hour).Truncate(time.Second)
+	p, err := s.CreatePerson("Sam", "sam", "#fff")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A laptop with presence ticked and online must not create a person state.
+	if err := s.UpsertDevice(DeviceMeta{MAC: "aa:00:00:00:00:20", Name: "Mac"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceOwner("aa:00:00:00:00:20", &p.ID, "laptop", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDeviceState("aa:00:00:00:00:20", true, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err := s.UpdatePersonState(p.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || home {
+		t.Fatalf("laptop must not decide presence: changed=%v home=%v", changed, home)
+	}
+	if ivs, _ := s.PersonIntervals(p.ID, now.Add(-time.Hour), now.Add(time.Hour)); len(ivs) != 0 {
+		t.Fatalf("laptop created person intervals: %+v", ivs)
+	}
+
+	// A phone that is offline makes the person away, even with the laptop online.
+	phone := "aa:00:00:00:00:21"
+	if err := s.UpsertDevice(DeviceMeta{MAC: phone, Name: "Phone"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceOwner(phone, &p.ID, "phone", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDeviceState(phone, false, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err = s.UpdatePersonState(p.ID, now)
+	if err != nil || !changed || home {
+		t.Fatalf("phone offline should be away: changed=%v home=%v err=%v", changed, home, err)
+	}
+
+	// The phone coming online makes the person home.
+	if _, err := s.UpdateDeviceState(phone, true, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err = s.UpdatePersonState(p.ID, now)
+	if err != nil || !changed || !home {
+		t.Fatalf("phone online should be home: changed=%v home=%v err=%v", changed, home, err)
+	}
+
+	// Turning presence off for the phone leaves no presence device: unknown,
+	// and the open interval is closed.
+	if err := s.SetDeviceOwner(phone, &p.ID, "phone", true); err != nil {
+		t.Fatal(err)
+	}
+	changed, home, err = s.UpdatePersonState(p.ID, now)
+	if err != nil || changed || home {
+		t.Fatalf("no presence phone should be unknown: changed=%v home=%v err=%v", changed, home, err)
+	}
+	ivs, err := s.PersonIntervals(p.ID, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ivs) == 0 || ivs[len(ivs)-1].End.IsZero() {
+		t.Fatalf("open interval should be closed, got %+v", ivs)
+	}
+}

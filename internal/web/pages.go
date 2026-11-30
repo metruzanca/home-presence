@@ -73,28 +73,30 @@ type predictionView struct {
 }
 
 type personView struct {
-	ID        int64
-	Name      string
-	Slug      string
-	Color     string
-	Initial   string
-	State     string
-	StateWord string
-	Since     string
-	AwayFor   string
-	Return    *estimateView
-	NextLeave *estimateView
-	DayType   string
-	Learning  bool
-	Note      string
-	Devices   []deviceView
-	Samples   int
-	Heatmap   template.HTML
-	Strip     template.HTML
-	Episodes  []episodeView
-	Routine   []typeView
-	Accuracy  accuracyView
-	Prob      []probView
+	ID              int64
+	Name            string
+	Slug            string
+	Color           string
+	Initial         string
+	State           string
+	StateWord       string
+	Since           string
+	AwayFor         string
+	Return          *estimateView
+	NextLeave       *estimateView
+	DayType         string
+	Learning        bool
+	Note            string
+	Devices         []deviceView
+	PresenceDevices []deviceView
+	OtherDevices    []deviceView
+	Samples         int
+	Heatmap         template.HTML
+	Strip           template.HTML
+	Episodes        []episodeView
+	Routine         []typeView
+	Accuracy        accuracyView
+	Prob            []probView
 }
 
 type probView struct {
@@ -306,7 +308,7 @@ func (s *Server) deviceView(d store.Device, owners map[int64]string) deviceView 
 		ownerID = *d.PersonID
 		owner = owners[*d.PersonID]
 	}
-	presence := d.PersonID != nil && !d.Ignored && d.Kind != "infra"
+	presence := d.CountsForPresence()
 	return deviceView{
 		MAC: d.MAC, Name: d.DisplayName(), Kind: d.Kind, Vendor: d.Vendor, Owner: owner, OwnerID: ownerID,
 		Online: d.Online, Band: d.Band, Signal: d.Signal,
@@ -321,7 +323,13 @@ func (s *Server) personView(p store.Person, devices []store.Device, owners map[i
 	}
 	for _, d := range devices {
 		if d.PersonID != nil && *d.PersonID == p.ID {
-			v.Devices = append(v.Devices, s.deviceView(d, owners))
+			dv := s.deviceView(d, owners)
+			v.Devices = append(v.Devices, dv)
+			if dv.Presence {
+				v.PresenceDevices = append(v.PresenceDevices, dv)
+			} else {
+				v.OtherDevices = append(v.OtherDevices, dv)
+			}
 		}
 	}
 	res, err := s.engine.Predict(p.ID, time.Now())
@@ -501,7 +509,11 @@ func (s *Server) handleAssignDevice(w http.ResponseWriter, r *http.Request) {
 		kind = "unknown"
 	}
 	presence := r.FormValue("presence") == "on"
-	if err := s.st.SetDeviceOwner(mac, personID, kind, !presence); err != nil {
+	ignored := true
+	if kind == store.PresenceKind {
+		ignored = !presence
+	}
+	if err := s.st.SetDeviceOwner(mac, personID, kind, ignored); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
