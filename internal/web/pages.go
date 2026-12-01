@@ -407,6 +407,13 @@ func (s *Server) handleUpdatePersonCycle(w http.ResponseWriter, r *http.Request)
 			anchor = t
 		}
 	}
+	if anchor.IsZero() {
+		// A cycle has to start somewhere. Default to this week so Week A means
+		// the current week and the labels stay meaningful.
+		now := time.Now().In(s.loc)
+		offset := (int(now.Weekday()) + 6) % 7
+		anchor = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, s.loc).AddDate(0, 0, -offset)
+	}
 	if err := s.st.UpdatePersonCycle(id, mode, weeks, anchor); err != nil {
 		http.Error(w, err.Error(), 500)
 		return

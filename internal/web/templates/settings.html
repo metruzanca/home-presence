@@ -29,10 +29,10 @@
             </select>
           </label>
           <label>Weeks
-            <input type="number" name="cycle_weeks" min="1" max="4" value="{{.CycleWeeks}}">
+            <input type="number" name="cycle_weeks" min="1" max="4" value="{{if eq .CycleMode "auto"}}{{.DetectedCycleWeeks}}{{else}}{{.CycleWeeks}}{{end}}">
           </label>
           <label>Anchor
-            <input type="date" name="cycle_anchor" value="{{dateinput .CycleAnchor}}">
+            <input type="date" name="cycle_anchor" value="{{anchorinput .CycleAnchor $.Now}}" title="Sets which week is labelled A">
           </label>
           <button class="btn ghost small" type="submit">Save cycle</button>
           <span class="muted small">

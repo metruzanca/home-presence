@@ -61,11 +61,13 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 			"add":       func(a, b int) int { return a + b },
 			"humanKind": humanKind,
 			"short":     shortText,
-			"dateinput": func(t time.Time) string {
+			"anchorinput": func(t, now time.Time) string {
 				if t.IsZero() {
-					return ""
+					t = now
 				}
-				return t.In(s.loc).Format("2006-01-02")
+				local := t.In(s.loc)
+				offset := (int(local.Weekday()) + 6) % 7
+				return local.AddDate(0, 0, -offset).Format("2006-01-02")
 			},
 		}
 		t, err := template.New("layout").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/"+page)
