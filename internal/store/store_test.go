@@ -284,104 +284,168 @@ func TestUnseenDevicesArePrunedAtStartup(t *testing.T) {
 	}
 }
 
-func TestNotifications(t *testing.T) {
+func TestEvents(t *testing.T) {
 	s := openTest(t)
 	now := time.Now().Truncate(time.Second)
 
-	n := Notification{
+	e := Event{
 		EventKey: "late:1:100", Kind: "late", Title: "Jen is late",
 		Body: "Expected 17:40", URL: "/person/2", Priority: "high", CreatedAt: now,
 	}
-	inserted, err := s.AddNotification(n)
+	inserted, err := s.AddEvent(e)
 	if err != nil || !inserted {
 		t.Fatalf("insert: inserted=%v err=%v", inserted, err)
 	}
-	inserted, err = s.AddNotification(n)
+	inserted, err = s.AddEvent(e)
 	if err != nil || inserted {
 		t.Fatalf("duplicate should be ignored: inserted=%v err=%v", inserted, err)
 	}
 
-	list, err := s.Notifications(10, false)
+	list, err := s.Events(EventQuery{Limit: 10})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list = %+v err=%v", list, err)
 	}
 	if list[0].Title != "Jen is late" || list[0].ReadAt != nil {
 		t.Fatalf("unexpected row: %+v", list[0])
 	}
-	count, err := s.NotificationUnreadCount()
+	count, err := s.EventUnreadCount()
 	if err != nil || count != 1 {
 		t.Fatalf("unread = %d err=%v", count, err)
 	}
-	if err := s.MarkNotificationRead(list[0].ID, now); err != nil {
+	if err := s.MarkEventRead(list[0].ID, now); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ = s.NotificationUnreadCount(); count != 0 {
+	if count, _ = s.EventUnreadCount(); count != 0 {
 		t.Fatalf("unread after read = %d", count)
 	}
-	if unread, _ := s.Notifications(10, true); len(unread) != 0 {
+	if unread, _ := s.Events(EventQuery{Limit: 10, UnreadOnly: true}); len(unread) != 0 {
 		t.Fatalf("unread list should be empty: %+v", unread)
 	}
 
-	if _, err := s.AddNotification(Notification{EventKey: "new:aa", Kind: "new_device", Title: "New", CreatedAt: now}); err != nil {
+	if _, err := s.AddEvent(Event{EventKey: "new:aa", Kind: "new_device", Title: "New", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ = s.NotificationUnreadCount(); count != 1 {
+	if count, _ = s.EventUnreadCount(); count != 1 {
 		t.Fatalf("unread = %d, want 1", count)
 	}
-	if err := s.MarkAllNotificationsRead(now); err != nil {
+	if err := s.MarkAllEventsRead(now); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ = s.NotificationUnreadCount(); count != 0 {
+	if count, _ = s.EventUnreadCount(); count != 0 {
 		t.Fatalf("unread after read all = %d", count)
 	}
 }
 
-func TestPendingNotifications(t *testing.T) {
+func TestEventFilters(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Truncate(time.Second)
+	person := int64(7)
+	rows := []Event{
+		{EventKey: "a", Kind: "arrived", PersonID: &person, Title: "A", CreatedAt: now.Add(-3 * time.Minute)},
+		{EventKey: "b", Kind: "return_soon", PersonID: &person, Title: "B", CreatedAt: now.Add(-2 * time.Minute)},
+		{EventKey: "c", Kind: "late", PersonID: &person, Title: "C", CreatedAt: now.Add(-time.Minute)},
+		{EventKey: "d", Kind: "new_device", Title: "D", CreatedAt: now},
+	}
+	for _, e := range rows {
+		if _, err := s.AddEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	predictions, err := s.Events(EventQuery{Limit: 10, Kind: "prediction"})
+	if err != nil || len(predictions) != 2 {
+		t.Fatalf("predictions = %+v err=%v", predictions, err)
+	}
+	personEvents, err := s.Events(EventQuery{Limit: 10, PersonID: &person})
+	if err != nil || len(personEvents) != 3 {
+		t.Fatalf("person events = %+v err=%v", personEvents, err)
+	}
+	newest, err := s.Events(EventQuery{Limit: 2})
+	if err != nil || len(newest) != 2 || newest[0].Kind != "new_device" {
+		t.Fatalf("newest = %+v err=%v", newest, err)
+	}
+	older, err := s.Events(EventQuery{Limit: 10, BeforeID: newest[1].ID})
+	if err != nil || len(older) != 2 {
+		t.Fatalf("older = %+v err=%v", older, err)
+	}
+}
+
+func TestPendingEvents(t *testing.T) {
 	s := openTest(t)
 	now := time.Now().Truncate(time.Second)
 
-	add := func(key, kind string, early, quiet bool) int64 {
-		ok, err := s.AddNotification(Notification{
+	add := func(key, kind string, early bool) int64 {
+		ok, err := s.AddEvent(Event{
 			EventKey: key, Kind: kind, Title: key, Body: "body",
-			Priority: "default", Early: early, Quiet: quiet, CreatedAt: now,
+			Priority: "default", Early: early, CreatedAt: now,
 		})
 		if err != nil || !ok {
 			t.Fatalf("add %s: ok=%v err=%v", key, ok, err)
 		}
-		list, _ := s.Notifications(10, false)
+		list, _ := s.Events(EventQuery{Limit: 10})
 		return list[0].ID
 	}
 
-	normalID := add("normal", "late", false, false)
-	add("quiet", "left", false, true)
-	add("early", "late", true, false)
+	normalID := add("normal", "late", false)
+	add("early", "late", true)
 
-	pending, err := s.PendingNotifications(10, false)
+	pending, err := s.PendingEvents(10, false)
 	if err != nil || len(pending) != 1 || pending[0].ID != normalID {
 		t.Fatalf("pending = %+v err=%v", pending, err)
 	}
-	withEarly, _ := s.PendingNotifications(10, true)
+	withEarly, _ := s.PendingEvents(10, true)
 	if len(withEarly) != 2 {
 		t.Fatalf("pending with early = %+v", withEarly)
 	}
-	for _, n := range withEarly {
-		if n.Quiet {
-			t.Fatalf("quiet row was pending: %+v", n)
-		}
-	}
 
-	if err := s.MarkNotificationPushed(normalID, now); err != nil {
+	if err := s.MarkEventPushed(normalID, now); err != nil {
 		t.Fatal(err)
 	}
-	pending, _ = s.PendingNotifications(10, false)
+	pending, _ = s.PendingEvents(10, false)
 	if len(pending) != 0 {
 		t.Fatalf("normal row still pending: %+v", pending)
 	}
-	pending, _ = s.PendingNotifications(10, true)
+	pending, _ = s.PendingEvents(10, true)
 	if len(pending) != 1 || !pending[0].Early {
 		t.Fatalf("early row should remain pending: %+v", pending)
 	}
 	if pending[0].PushedAt != nil {
 		t.Fatalf("early row should not be marked pushed: %+v", pending[0])
+	}
+}
+
+func TestBackfillEvents(t *testing.T) {
+	s := openTest(t)
+	loc := time.UTC
+	now := time.Now().Truncate(time.Second)
+
+	p, err := s.CreatePerson("Sam", "sam", "#fff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertPersonIntervals(p.ID, []Interval{
+		{Start: now.Add(-3 * time.Hour), End: now.Add(-2 * time.Hour), State: true},
+		{Start: now.Add(-2 * time.Hour), End: now.Add(-time.Hour), State: false},
+		{Start: now.Add(-time.Hour), State: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BackfillEvents(loc); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BackfillEvents(loc); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.Events(EventQuery{Limit: 10})
+	if err != nil || len(list) != 3 {
+		t.Fatalf("backfill events = %d %+v err=%v", len(list), list, err)
+	}
+	if list[0].Kind != "arrived" || list[1].Kind != "left" || list[2].Kind != "arrived" {
+		t.Fatalf("unexpected kinds: %+v", list)
+	}
+	if pending, _ := s.PendingEvents(10, true); len(pending) != 0 {
+		t.Fatalf("backfilled events should not be pushed: %+v", pending)
+	}
+	if unread, _ := s.EventUnreadCount(); unread != 0 {
+		t.Fatalf("backfilled events should be read, got %d unread", unread)
 	}
 }

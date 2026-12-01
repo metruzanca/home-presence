@@ -3,7 +3,6 @@ package notify
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 )
 
 type capturedRequest struct {
+	path     string
 	title    string
 	priority string
 	tags     string
@@ -23,32 +23,24 @@ type capturedRequest struct {
 	body     string
 }
 
-func TestPublisherSendsNormalAndSkipsQuietAndEarly(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+func TestPublisherRoutesEventsToTopics(t *testing.T) {
+	st := testStore(t)
+	now := time.Now().Truncate(time.Second)
+	sam, err := st.CreatePerson("Sam", "sam", "#fff")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	now := time.Now().Truncate(time.Second)
-
-	if _, err := st.AddNotification(store.Notification{
-		EventKey: "late:2:1", Kind: "late", Title: "Jen is late", Body: "Expected 17:40",
-		URL: "/person/2", Priority: "high", CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
+	add := func(key, kind, body, priority string, personID *int64) {
+		if _, err := st.AddEvent(store.Event{
+			EventKey: key, Kind: kind, PersonID: personID, Title: key, Body: body,
+			URL: "/person/1", Priority: priority, CreatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := st.AddNotification(store.Notification{
-		EventKey: "left:2:2", Kind: "left", Title: "Quiet left", Body: "quiet",
-		URL: "/person/2", Priority: "low", Quiet: true, CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.AddNotification(store.Notification{
-		EventKey: "late:2:3", Kind: "late", Title: "Early late", Body: "early",
-		URL: "/person/2", Priority: "high", Early: true, CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	add("arrived:1:1", "arrived", "Sam arrived", "default", &sam.ID)
+	add("late:1:2", "late", "Sam is late", "high", &sam.ID)
+	add("new:aa", "new_device", "New device", "default", nil)
 
 	var mu sync.Mutex
 	var got []capturedRequest
@@ -60,83 +52,129 @@ func TestPublisherSendsNormalAndSkipsQuietAndEarly(t *testing.T) {
 		}
 		mu.Lock()
 		got = append(got, capturedRequest{
-			title: r.Header.Get("Title"), priority: r.Header.Get("Priority"),
-			tags: r.Header.Get("Tags"), click: r.Header.Get("Click"),
-			auth: auth, body: string(body),
+			path: r.URL.Path, title: r.Header.Get("Title"), priority: r.Header.Get("Priority"),
+			tags: r.Header.Get("Tags"), click: r.Header.Get("Click"), auth: auth, body: string(body),
 		})
 		mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer srv.Close()
 
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pub := NewPublisher(st, PublisherConfig{
-		URL: srv.URL, Topic: "home-sam", User: "home", Password: "secret",
+		URL: srv.URL, TopicPrefix: "home", User: "home", Password: "secret",
 		DashboardURL: "http://dashboard", Interval: time.Second,
-	}, log)
+	}, testLogger())
 	if pub == nil {
 		t.Fatal("publisher should be configured")
 	}
 	pub.publish(context.Background())
 
 	mu.Lock()
-	if len(got) != 1 {
-		mu.Unlock()
-		t.Fatalf("requests = %d, want 1: %+v", len(got), got)
-	}
-	req := got[0]
+	requests := append([]capturedRequest(nil), got...)
 	mu.Unlock()
-	if req.title != "Jen is late" || req.priority != "high" || req.tags != "warning" {
-		t.Fatalf("unexpected headers: %+v", req)
+	if len(requests) != 5 {
+		t.Fatalf("requests = %d, want 5: %+v", len(requests), requests)
 	}
-	if req.click != "http://dashboard/person/2" {
-		t.Fatalf("click = %q", req.click)
+	byPath := map[string][]capturedRequest{}
+	for _, req := range requests {
+		byPath[req.path] = append(byPath[req.path], req)
 	}
-	if req.auth != "home:secret" {
-		t.Fatalf("auth = %q", req.auth)
+	if len(byPath["/home-all"]) != 2 {
+		t.Fatalf("home-all requests = %+v", byPath["/home-all"])
 	}
-	if req.body != "Expected 17:40" {
-		t.Fatalf("body = %q", req.body)
+	if len(byPath["/home-sam"]) != 2 {
+		t.Fatalf("home-sam requests = %+v", byPath["/home-sam"])
 	}
-
-	// The normal row is marked; quiet and early remain unsent.
-	pending, _ := st.PendingNotifications(10, false)
-	if len(pending) != 0 {
+	if len(byPath["/home-new"]) != 1 {
+		t.Fatalf("home-new requests = %+v", byPath["/home-new"])
+	}
+	for _, req := range requests {
+		if req.auth != "home:secret" {
+			t.Fatalf("auth = %q", req.auth)
+		}
+	}
+	for _, req := range byPath["/home-sam"] {
+		if req.title == "late:1:2" {
+			if req.priority != "high" || req.tags != "warning" {
+				t.Fatalf("late headers: %+v", req)
+			}
+			if req.click != "http://dashboard/person/1" {
+				t.Fatalf("late click = %q", req.click)
+			}
+		}
+	}
+	if pending, _ := st.PendingEvents(10, true); len(pending) != 0 {
 		t.Fatalf("pending after push = %+v", pending)
-	}
-	withEarly, _ := st.PendingNotifications(10, true)
-	if len(withEarly) != 1 || !withEarly[0].Early {
-		t.Fatalf("early pending = %+v", withEarly)
-	}
-
-	// Enabling early delivery sends the early row.
-	pub = NewPublisher(st, PublisherConfig{
-		URL: srv.URL, Topic: "home-sam", User: "home", Password: "secret",
-		DashboardURL: "http://dashboard", Early: true, Interval: time.Second,
-	}, log)
-	pub.publish(context.Background())
-	mu.Lock()
-	count := len(got)
-	mu.Unlock()
-	if count != 2 {
-		t.Fatalf("requests after early = %d, want 2", count)
-	}
-	if left, _ := st.PendingNotifications(10, true); len(left) != 0 {
-		t.Fatalf("early row should be pushed: %+v", left)
 	}
 }
 
-func TestPublisherRequiresTopic(t *testing.T) {
+func TestPublisherSkipsEarlyUntilEnabled(t *testing.T) {
+	st := testStore(t)
+	now := time.Now().Truncate(time.Second)
+	sam, _ := st.CreatePerson("Sam", "sam", "#fff")
+	if _, err := st.AddEvent(store.Event{
+		EventKey: "late:1:early", Kind: "late", PersonID: &sam.ID, Title: "Early late",
+		Body: "body", URL: "/person/1", Priority: "high", Early: true, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	pub := NewPublisher(st, PublisherConfig{URL: srv.URL, TopicPrefix: "home"}, testLogger())
+	pub.publish(context.Background())
+	if pending, _ := st.PendingEvents(10, true); len(pending) != 1 || pending[0].PushedAt != nil {
+		t.Fatalf("early event should remain pending: %+v", pending)
+	}
+	mu.Lock()
+	if len(paths) != 0 {
+		mu.Unlock()
+		t.Fatalf("early event was published: %+v", paths)
+	}
+	mu.Unlock()
+
+	pub = NewPublisher(st, PublisherConfig{URL: srv.URL, TopicPrefix: "home", Early: true}, testLogger())
+	pub.publish(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 || paths[0] != "/home-sam" {
+		t.Fatalf("paths = %+v", paths)
+	}
+	if pending, _ := st.PendingEvents(10, true); len(pending) != 0 {
+		t.Fatalf("early event should be pushed: %+v", pending)
+	}
+}
+
+func TestPublisherRequiresURL(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if p := NewPublisher(st, PublisherConfig{URL: "http://x", Password: "p"}, log); p != nil {
-		t.Fatal("publisher without a topic should be nil")
-	}
-	if p := NewPublisher(st, PublisherConfig{Topic: "t", Password: "p"}, log); p != nil {
+	if p := NewPublisher(st, PublisherConfig{TopicPrefix: "home"}, testLogger()); p != nil {
 		t.Fatal("publisher without a URL should be nil")
+	}
+}
+
+func TestPersonTopic(t *testing.T) {
+	cases := map[string]string{
+		"Sam":        "home-sam",
+		"Mary Jane":  "home-mary-jane",
+		"  O'Brien ": "home-o-brien",
+		"All":        "home-person-7",
+		"New":        "home-person-7",
+	}
+	for name, want := range cases {
+		if got := personTopic("home", name, 7); got != want {
+			t.Fatalf("personTopic(%q) = %q, want %q", name, got, want)
+		}
 	}
 }

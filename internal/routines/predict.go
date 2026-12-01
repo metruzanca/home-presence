@@ -11,12 +11,16 @@ import (
 
 // Estimate is a predicted point in time with a plausible range.
 type Estimate struct {
-	At         time.Time
-	Low        time.Time
-	High       time.Time
-	Basis      string
-	Confidence string
-	Support    int
+	At   time.Time
+	Low  time.Time
+	High time.Time
+	// ExpectedLow and ExpectedHigh preserve the original prediction window
+	// after At/Low/High adapt to a late return.
+	ExpectedLow  time.Time
+	ExpectedHigh time.Time
+	Basis        string
+	Confidence   string
+	Support      int
 }
 
 // ProbPoint is one point on the next-hours home probability curve.
@@ -148,6 +152,7 @@ func (e *Engine) returnEstimate(model *PersonModel, leave, now time.Time) *Estim
 
 	low := leaveDay.Add(minutesToDur(weightedQuantile(candRet, 0.20)))
 	high := leaveDay.Add(minutesToDur(weightedQuantile(candRet, 0.80)))
+	expectedLow, expectedHigh := low, high
 
 	basis := fmt.Sprintf("typical %s return", dt.Name)
 	late := now.After(high)
@@ -182,12 +187,14 @@ func (e *Engine) returnEstimate(model *PersonModel, leave, now time.Time) *Estim
 	}
 
 	return &Estimate{
-		At:         at,
-		Low:        low,
-		High:       high,
-		Basis:      basis,
-		Confidence: conf,
-		Support:    support,
+		At:           at,
+		Low:          low,
+		High:         high,
+		ExpectedLow:  expectedLow,
+		ExpectedHigh: expectedHigh,
+		Basis:        basis,
+		Confidence:   conf,
+		Support:      support,
 	}
 }
 

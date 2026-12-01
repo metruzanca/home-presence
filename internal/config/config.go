@@ -33,21 +33,20 @@ type Config struct {
 	DevMock bool
 	DevSeed bool
 
-	// Notifications. An empty recipient disables notification generation.
-	NotifyRecipient  string
-	QuietHours       string
-	LateAfter        time.Duration
+	// Events and predictive notifications.
+	LateWindow       time.Duration
+	ReturnSoonLead   time.Duration
 	NotifyEarlyLate  bool
 	NotifyNewDevices bool
 	DashboardURL     string
 
 	// Optional ntfy push delivery.
-	NtfyURL      string
-	NtfyTopic    string
-	NtfyUser     string
-	NtfyPassword string
-	NtfyEarly    bool
-	NtfyInterval time.Duration
+	NtfyURL         string
+	NtfyTopicPrefix string
+	NtfyUser        string
+	NtfyPassword    string
+	NtfyEarly       bool
+	NtfyInterval    time.Duration
 
 	LogLevel string
 }
@@ -71,18 +70,17 @@ func Load() (*Config, error) {
 		DevMock:        envBool("DEV_MOCK", false),
 		DevSeed:        envBool("DEV_SEED", false),
 
-		NotifyRecipient:  env("NOTIFY_RECIPIENT", ""),
-		QuietHours:       env("QUIET_HOURS", ""),
-		LateAfter:        envDuration("LATE_AFTER", 15*time.Minute),
+		LateWindow:       envDuration("LATE_WINDOW", envDuration("LATE_AFTER", 15*time.Minute)),
+		ReturnSoonLead:   envDuration("RETURN_SOON_LEAD", 15*time.Minute),
 		NotifyEarlyLate:  envBool("NOTIFY_EARLY_LATE", true),
 		NotifyNewDevices: envBool("NOTIFY_NEW_DEVICES", true),
 		DashboardURL:     env("DASHBOARD_URL", ""),
 
-		NtfyURL:      env("NTFY_URL", ""),
-		NtfyTopic:    env("NTFY_TOPIC", ""),
-		NtfyUser:     env("NTFY_USER", ""),
-		NtfyEarly:    envBool("NTFY_EARLY", false),
-		NtfyInterval: envDuration("NTFY_INTERVAL", 10*time.Second),
+		NtfyURL:         env("NTFY_URL", ""),
+		NtfyTopicPrefix: env("NTFY_TOPIC_PREFIX", "home"),
+		NtfyUser:        env("NTFY_USER", ""),
+		NtfyEarly:       envBool("NTFY_EARLY", false),
+		NtfyInterval:    envDuration("NTFY_INTERVAL", 10*time.Second),
 	}
 	c.NtfyPassword = os.Getenv("NTFY_PASSWORD")
 	if file := os.Getenv("NTFY_PASSWORD_FILE"); file != "" && c.NtfyPassword == "" {
@@ -111,8 +109,11 @@ func Load() (*Config, error) {
 	if c.PollInterval < 5*time.Second {
 		return nil, fmt.Errorf("POLL_INTERVAL must be at least 5s")
 	}
-	if c.LateAfter < time.Minute {
-		c.LateAfter = 15 * time.Minute
+	if c.LateWindow < 0 {
+		c.LateWindow = 0
+	}
+	if c.ReturnSoonLead < 0 {
+		c.ReturnSoonLead = 0
 	}
 	if c.NtfyInterval < time.Second {
 		c.NtfyInterval = 10 * time.Second

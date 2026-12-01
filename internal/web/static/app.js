@@ -37,15 +37,15 @@
       dot.classList.toggle("bad", !state.router.ok);
     }
     const link = document.querySelector("[data-notifications-link]");
-    if (link && typeof state.notifications_unread === "number") {
+    if (link && typeof state.events_unread === "number") {
       let badge = link.querySelector(".nav-count");
-      if (state.notifications_unread > 0) {
+      if (state.events_unread > 0) {
         if (!badge) {
           badge = document.createElement("span");
           badge.className = "nav-count";
           link.appendChild(badge);
         }
-        badge.textContent = state.notifications_unread;
+        badge.textContent = state.events_unread;
       } else if (badge) {
         badge.remove();
       }

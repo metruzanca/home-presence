@@ -18,7 +18,7 @@
   <nav class="nav" id="site-nav">
     <a href="/" class="{{if eq .Nav "home"}}active{{end}}"><span class="icon">{{template "house"}}</span>Overview</a>
     <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}"><span class="icon">{{template "monitor"}}</span>Devices</a>
-    <a href="/notifications" data-notifications-link class="{{if eq .Nav "notifications"}}active{{end}}"><span class="icon">{{template "bell"}}</span>Notifications{{if .Unread}}<span class="nav-count">{{.Unread}}</span>{{end}}</a>
+    <a href="/notifications" data-notifications-link class="{{if eq .Nav "notifications"}}active{{end}}"><span class="icon">{{template "history"}}</span>History{{if .Unread}}<span class="nav-count">{{.Unread}}</span>{{end}}</a>
     <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}"><span class="icon">{{template "settings"}}</span>Settings</a>
   </nav>
   <div class="router {{if .Health.OK}}ok{{else}}bad{{end}}" title="{{if .Health.Err}}{{.Health.Err}}{{else}}Last poll {{.Health.Age}} ago{{end}}">

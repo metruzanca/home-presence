@@ -11,8 +11,8 @@ import (
 // iconNames lists the Lucide icons used by the dashboard. Parsing only these
 // keeps every page template small; the embedded icon set stays in the module.
 var iconNames = []string{
-	"arrow-left", "bell", "calendar-clock", "calendar-days", "check",
-	"check-check", "clock", "house", "info", "menu", "monitor", "plus",
+	"arrow-left", "calendar-clock", "calendar-days", "check",
+	"check-check", "clock", "history", "house", "info", "menu", "monitor", "plus",
 	"route", "router", "settings", "target", "trash-2", "users", "x",
 }
 

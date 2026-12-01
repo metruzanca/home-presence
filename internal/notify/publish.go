@@ -16,7 +16,7 @@ import (
 // PublisherConfig points the publisher at an ntfy server.
 type PublisherConfig struct {
 	URL          string
-	Topic        string
+	TopicPrefix  string
 	User         string
 	Password     string
 	DashboardURL string
@@ -24,7 +24,7 @@ type PublisherConfig struct {
 	Interval     time.Duration
 }
 
-// Publisher sends pending notifications to ntfy. A nil Publisher does nothing.
+// Publisher sends pending events to ntfy. A nil Publisher does nothing.
 type Publisher struct {
 	st     *store.Store
 	cfg    PublisherConfig
@@ -34,8 +34,12 @@ type Publisher struct {
 
 // NewPublisher returns nil when ntfy is not configured.
 func NewPublisher(st *store.Store, cfg PublisherConfig, log *slog.Logger) *Publisher {
-	if strings.TrimSpace(cfg.URL) == "" || strings.TrimSpace(cfg.Topic) == "" {
+	if strings.TrimSpace(cfg.URL) == "" {
 		return nil
+	}
+	cfg.TopicPrefix = strings.Trim(strings.TrimSpace(cfg.TopicPrefix), "-")
+	if cfg.TopicPrefix == "" {
+		cfg.TopicPrefix = "home"
 	}
 	if cfg.Interval < time.Second {
 		cfg.Interval = 10 * time.Second
@@ -46,7 +50,7 @@ func NewPublisher(st *store.Store, cfg PublisherConfig, log *slog.Logger) *Publi
 	}
 }
 
-// Run delivers pending notifications until the context is cancelled.
+// Run delivers pending events until the context is cancelled.
 func (p *Publisher) Run(ctx context.Context) {
 	if p == nil {
 		return
@@ -68,38 +72,110 @@ func (p *Publisher) publish(ctx context.Context) {
 	if p == nil {
 		return
 	}
-	list, err := p.st.PendingNotifications(50, p.cfg.Early)
+	list, err := p.st.PendingEvents(50, p.cfg.Early)
 	if err != nil {
 		p.log.Warn("ntfy pending", "err", err)
 		return
 	}
-	for _, n := range list {
-		if err := p.send(ctx, n); err != nil {
-			p.log.Warn("ntfy publish", "id", n.ID, "kind", n.Kind, "err", err)
+	for _, e := range list {
+		targets := p.topics(e)
+		if len(targets) == 0 {
 			continue
 		}
-		if err := p.st.MarkNotificationPushed(n.ID, time.Now()); err != nil {
-			p.log.Warn("ntfy mark pushed", "id", n.ID, "err", err)
+		failed := false
+		for _, topic := range targets {
+			if err := p.send(ctx, topic, e); err != nil {
+				p.log.Warn("ntfy publish", "id", e.ID, "kind", e.Kind, "topic", topic, "err", err)
+				failed = true
+				break
+			}
+		}
+		if failed {
+			// Retry the whole event next time. A topic that already accepted it
+			// may receive a duplicate, which is acceptable for these alerts.
 			continue
 		}
-		p.log.Info("ntfy pushed", "id", n.ID, "kind", n.Kind)
+		if err := p.st.MarkEventPushed(e.ID, time.Now()); err != nil {
+			p.log.Warn("ntfy mark pushed", "id", e.ID, "err", err)
+			continue
+		}
+		p.log.Info("ntfy pushed", "id", e.ID, "kind", e.Kind, "topics", strings.Join(targets, ","))
 	}
 }
 
-func (p *Publisher) send(ctx context.Context, n store.Notification) error {
-	target := strings.TrimRight(p.cfg.URL, "/") + "/" + url.PathEscape(p.cfg.Topic)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(n.Body))
+// topics returns the ntfy topics for an event. Late events deliberately stay
+// out of the household-wide topic.
+func (p *Publisher) topics(e store.Event) []string {
+	prefix := p.cfg.TopicPrefix
+	person := ""
+	if e.PersonID != nil {
+		person = personTopic(prefix, e.PersonName, *e.PersonID)
+	}
+	var out []string
+	add := func(topic string) {
+		if topic == "" {
+			return
+		}
+		for _, existing := range out {
+			if existing == topic {
+				return
+			}
+		}
+		out = append(out, topic)
+	}
+	switch e.Kind {
+	case "new_device":
+		add(prefix + "-all")
+		add(prefix + "-new")
+	case "late":
+		add(person)
+	default:
+		add(prefix + "-all")
+		add(person)
+	}
+	return out
+}
+
+func personTopic(prefix, name string, id int64) string {
+	slug := topicSlug(name)
+	if slug == "" || slug == "all" || slug == "new" {
+		slug = fmt.Sprintf("person-%d", id)
+	}
+	return prefix + "-" + slug
+}
+
+func topicSlug(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		default:
+			if !dash && b.Len() > 0 {
+				b.WriteByte('-')
+				dash = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func (p *Publisher) send(ctx context.Context, topic string, e store.Event) error {
+	target := strings.TrimRight(p.cfg.URL, "/") + "/" + url.PathEscape(topic)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(e.Body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-	req.Header.Set("Title", n.Title)
-	req.Header.Set("Priority", ntfyPriority(n.Priority))
-	if tags := ntfyTags(n.Kind); tags != "" {
+	req.Header.Set("Title", e.Title)
+	req.Header.Set("Priority", ntfyPriority(e.Priority))
+	if tags := ntfyTags(e.Kind); tags != "" {
 		req.Header.Set("Tags", tags)
 	}
-	if p.cfg.DashboardURL != "" && n.URL != "" {
-		req.Header.Set("Click", strings.TrimRight(p.cfg.DashboardURL, "/")+n.URL)
+	if p.cfg.DashboardURL != "" && e.URL != "" {
+		req.Header.Set("Click", strings.TrimRight(p.cfg.DashboardURL, "/")+e.URL)
 	}
 	if p.cfg.User != "" {
 		req.SetBasicAuth(p.cfg.User, p.cfg.Password)
@@ -135,6 +211,8 @@ func ntfyTags(kind string) string {
 		return "house"
 	case "left":
 		return "wave"
+	case "return_soon":
+		return "clock"
 	case "late":
 		return "warning"
 	case "new_device":

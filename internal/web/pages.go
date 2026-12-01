@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,20 +139,26 @@ type indexData struct {
 	DataSince string
 }
 
-type notificationsData struct {
+type historyData struct {
 	Base
-	Notifications []notificationView
+	Events       []eventView
+	People       []store.Person
+	FilterPerson int64
+	FilterKind   string
+	HasMore      bool
+	NextURL      string
 }
 
-type notificationView struct {
+type eventView struct {
 	ID        int64
+	Kind      string
 	KindLabel string
 	Title     string
 	Body      string
 	URL       string
+	Clock     string
 	Ago       string
 	Early     bool
-	Quiet     bool
 	Unread    bool
 }
 
@@ -187,7 +194,7 @@ type Base struct {
 
 func (s *Server) base(title, nav string) Base {
 	b := Base{Title: title, Nav: nav, Now: time.Now().In(s.loc), TZ: s.loc.String(), Health: s.health(), AssetVersion: s.assetVersion}
-	if n, err := s.st.NotificationUnreadCount(); err == nil {
+	if n, err := s.st.EventUnreadCount(); err == nil {
 		b.Unread = n
 	}
 	return b
@@ -286,25 +293,64 @@ var deviceKinds = []string{
 }
 
 func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
-	list, err := s.st.Notifications(100, false)
+	query := store.EventQuery{Limit: 101}
+	if v := r.URL.Query().Get("before"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			query.BeforeID = n
+		}
+	}
+	var filterPerson int64
+	if v := r.URL.Query().Get("person"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			filterPerson = n
+			query.PersonID = &n
+		}
+	}
+	filterKind := r.URL.Query().Get("kind")
+	switch filterKind {
+	case "new_device", "late", "return_soon", "prediction":
+		query.Kind = filterKind
+	default:
+		filterKind = ""
+	}
+	list, err := s.st.Events(query)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	views := make([]notificationView, 0, len(list))
-	for _, n := range list {
-		views = append(views, notificationView{
-			ID: n.ID, KindLabel: notificationKind(n.Kind), Title: n.Title, Body: n.Body,
-			URL: n.URL, Ago: s.rel(n.CreatedAt), Early: n.Early, Quiet: n.Quiet, Unread: n.ReadAt == nil,
+	hasMore := len(list) > 100
+	if hasMore {
+		list = list[:100]
+	}
+	views := make([]eventView, 0, len(list))
+	for _, e := range list {
+		views = append(views, eventView{
+			ID: e.ID, Kind: e.Kind, KindLabel: eventKind(e.Kind), Title: e.Title, Body: e.Body,
+			URL: e.URL, Clock: s.date(e.CreatedAt) + " " + s.clock(e.CreatedAt),
+			Ago: s.rel(e.CreatedAt), Early: e.Early, Unread: e.ReadAt == nil,
 		})
 	}
-	s.render(w, "notifications.html", notificationsData{
-		Base: s.base("Notifications", "notifications"), Notifications: views,
-	})
+	people, _ := s.st.People()
+	data := historyData{
+		Base: s.base("History", "notifications"), Events: views, People: people,
+		FilterPerson: filterPerson, FilterKind: filterKind, HasMore: hasMore,
+	}
+	if hasMore && len(list) > 0 {
+		values := url.Values{}
+		values.Set("before", strconv.FormatInt(list[len(list)-1].ID, 10))
+		if filterPerson > 0 {
+			values.Set("person", strconv.FormatInt(filterPerson, 10))
+		}
+		if filterKind != "" {
+			values.Set("kind", filterKind)
+		}
+		data.NextURL = "/notifications?" + values.Encode()
+	}
+	s.render(w, "notifications.html", data)
 }
 
 func (s *Server) handleNotificationsReadAll(w http.ResponseWriter, r *http.Request) {
-	if err := s.st.MarkAllNotificationsRead(time.Now()); err != nil {
+	if err := s.st.MarkAllEventsRead(time.Now()); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
@@ -317,19 +363,21 @@ func (s *Server) handleNotificationRead(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.st.MarkNotificationRead(id, time.Now()); err != nil {
+	if err := s.st.MarkEventRead(id, time.Now()); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	http.Redirect(w, r, "/notifications", http.StatusSeeOther)
 }
 
-func notificationKind(kind string) string {
+func eventKind(kind string) string {
 	switch kind {
 	case "arrived":
 		return "Arrived"
 	case "left":
 		return "Left"
+	case "return_soon":
+		return "Due home"
 	case "late":
 		return "Late"
 	case "new_device":

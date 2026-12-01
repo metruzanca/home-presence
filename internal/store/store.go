@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS kv (
 	v TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS notifications (
+CREATE TABLE IF NOT EXISTS events (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	event_key  TEXT NOT NULL UNIQUE,
 	kind       TEXT NOT NULL,
@@ -144,12 +144,13 @@ CREATE TABLE IF NOT EXISTS notifications (
 	url        TEXT NOT NULL DEFAULT '',
 	priority   TEXT NOT NULL DEFAULT 'default',
 	early      INTEGER NOT NULL DEFAULT 0,
-	quiet      INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
 	read_at    INTEGER,
 	pushed_at  INTEGER
 );
-CREATE INDEX IF NOT EXISTS notifications_created ON notifications(created_at);
+CREATE INDEX IF NOT EXISTS events_created ON events(created_at);
+CREATE INDEX IF NOT EXISTS events_person ON events(person_id, created_at);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind, created_at);
 `
 
 func (s *Store) migrate() error {
@@ -163,10 +164,10 @@ func (s *Store) migrate() error {
 		WHERE last_seen = 0 AND online = 0 AND person_id IS NULL`); err != nil {
 		return fmt.Errorf("prune unseen devices: %w", err)
 	}
-	// Older notification tables did not have a delivery marker.
-	if _, err := s.db.Exec(`ALTER TABLE notifications ADD COLUMN pushed_at INTEGER`); err != nil &&
-		!strings.Contains(err.Error(), "duplicate column name") {
-		return fmt.Errorf("add notifications.pushed_at: %w", err)
+	// Older versions called the event log "notifications". Keep the rows when
+	// upgrading, then retire the old table.
+	if err := s.migrateEventTable(); err != nil {
+		return err
 	}
 	personColumns := []string{
 		`ALTER TABLE people ADD COLUMN cycle_mode TEXT NOT NULL DEFAULT 'auto'`,
@@ -180,6 +181,32 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return fmt.Errorf("add people cycle column: %w", err)
 		}
+	}
+	return nil
+}
+
+func (s *Store) migrateEventTable() error {
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='notifications'`).Scan(&exists); err != nil {
+		return fmt.Errorf("check notifications table: %w", err)
+	}
+	if exists == 0 {
+		return nil
+	}
+	// Very old tables did not have the delivery marker.
+	if _, err := s.db.Exec(`ALTER TABLE notifications ADD COLUMN pushed_at INTEGER`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("add notifications.pushed_at: %w", err)
+	}
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO events
+		(event_key, kind, person_id, device_mac, title, body, url, priority, early, created_at, read_at, pushed_at)
+		SELECT event_key, kind, person_id, device_mac, title, body, url, priority, early, created_at, read_at,
+			COALESCE(pushed_at, created_at)
+		FROM notifications`); err != nil {
+		return fmt.Errorf("copy notifications to events: %w", err)
+	}
+	if _, err := s.db.Exec(`DROP TABLE notifications`); err != nil {
+		return fmt.Errorf("drop notifications: %w", err)
 	}
 	return nil
 }
@@ -820,45 +847,61 @@ func (s *Store) LastPoll() (PollStatus, error) {
 	return p, err
 }
 
-// Notification is an in-app notification shown in the dashboard feed.
-type Notification struct {
-	ID        int64      `json:"id"`
-	EventKey  string     `json:"-"`
-	Kind      string     `json:"kind"`
-	PersonID  *int64     `json:"person_id,omitempty"`
-	DeviceMAC string     `json:"device_mac,omitempty"`
-	Title     string     `json:"title"`
-	Body      string     `json:"body"`
-	URL       string     `json:"url,omitempty"`
-	Priority  string     `json:"priority"`
-	Early     bool       `json:"early"`
-	Quiet     bool       `json:"quiet"`
-	CreatedAt time.Time  `json:"created_at"`
-	ReadAt    *time.Time `json:"read_at,omitempty"`
-	PushedAt  *time.Time `json:"-"`
+// Event is one row in the household event log.
+type Event struct {
+	ID         int64      `json:"id"`
+	EventKey   string     `json:"-"`
+	Kind       string     `json:"kind"`
+	PersonID   *int64     `json:"person_id,omitempty"`
+	PersonName string     `json:"person_name,omitempty"`
+	DeviceMAC  string     `json:"device_mac,omitempty"`
+	Title      string     `json:"title"`
+	Body       string     `json:"body"`
+	URL        string     `json:"url,omitempty"`
+	Priority   string     `json:"priority"`
+	Early      bool       `json:"early"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ReadAt     *time.Time `json:"read_at,omitempty"`
+	PushedAt   *time.Time `json:"-"`
 }
 
-// AddNotification inserts a notification unless its event key already exists.
-// It returns true when a new row was written.
-func (s *Store) AddNotification(n Notification) (bool, error) {
-	if n.EventKey == "" {
-		return false, fmt.Errorf("notification event key is empty")
+// EventQuery filters the event log.
+type EventQuery struct {
+	Limit      int
+	BeforeID   int64
+	PersonID   *int64
+	Kind       string // exact kind, or "prediction" for return_soon and late
+	UnreadOnly bool
+}
+
+// AddEvent inserts an event unless its key already exists. It returns true
+// when a new row was written.
+func (s *Store) AddEvent(e Event) (bool, error) {
+	if e.EventKey == "" {
+		return false, fmt.Errorf("event key is empty")
 	}
-	if n.Priority == "" {
-		n.Priority = "default"
+	if e.Priority == "" {
+		e.Priority = "default"
 	}
-	if n.CreatedAt.IsZero() {
-		n.CreatedAt = time.Now()
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now()
 	}
 	var pid any
-	if n.PersonID != nil {
-		pid = *n.PersonID
+	if e.PersonID != nil {
+		pid = *e.PersonID
 	}
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO notifications
-		(event_key, kind, person_id, device_mac, title, body, url, priority, early, quiet, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		n.EventKey, n.Kind, pid, n.DeviceMAC, n.Title, n.Body, n.URL, n.Priority,
-		boolInt(n.Early), boolInt(n.Quiet), n.CreatedAt.Unix())
+	var read, pushed any
+	if e.ReadAt != nil {
+		read = e.ReadAt.Unix()
+	}
+	if e.PushedAt != nil {
+		pushed = e.PushedAt.Unix()
+	}
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO events
+		(event_key, kind, person_id, device_mac, title, body, url, priority, early, created_at, read_at, pushed_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.EventKey, e.Kind, pid, e.DeviceMAC, e.Title, e.Body, e.URL, e.Priority,
+		boolInt(e.Early), e.CreatedAt.Unix(), read, pushed)
 	if err != nil {
 		return false, err
 	}
@@ -866,113 +909,243 @@ func (s *Store) AddNotification(n Notification) (bool, error) {
 	return rows > 0, err
 }
 
-// Notifications returns the newest notifications.
-func (s *Store) Notifications(limit int, unreadOnly bool) ([]Notification, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+// Events returns the newest events matching q.
+func (s *Store) Events(q EventQuery) ([]Event, error) {
+	if q.Limit <= 0 || q.Limit > 500 {
+		q.Limit = 100
 	}
-	q := `SELECT id, event_key, kind, person_id, device_mac, title, body, url, priority,
-		early, quiet, created_at, read_at FROM notifications`
-	if unreadOnly {
-		q += ` WHERE read_at IS NULL`
+	var where []string
+	var args []any
+	if q.BeforeID > 0 {
+		where = append(where, "e.id < ?")
+		args = append(args, q.BeforeID)
 	}
-	q += ` ORDER BY id DESC LIMIT ?`
-	rows, err := s.db.Query(q, limit)
+	if q.PersonID != nil {
+		where = append(where, "e.person_id = ?")
+		args = append(args, *q.PersonID)
+	}
+	switch q.Kind {
+	case "":
+	case "prediction":
+		where = append(where, "e.kind IN ('return_soon','late')")
+	default:
+		where = append(where, "e.kind = ?")
+		args = append(args, q.Kind)
+	}
+	if q.UnreadOnly {
+		where = append(where, "e.read_at IS NULL")
+	}
+	query := `SELECT e.id, e.event_key, e.kind, e.person_id, COALESCE(p.name,''),
+		e.device_mac, e.title, e.body, e.url, e.priority, e.early, e.created_at, e.read_at
+		FROM events e LEFT JOIN people p ON p.id = e.person_id`
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += " ORDER BY e.id DESC LIMIT ?"
+	args = append(args, q.Limit)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Notification
+	var out []Event
 	for rows.Next() {
-		var n Notification
+		var e Event
 		var person, read sql.NullInt64
-		var early, quiet int
+		var early int
 		var created int64
-		if err := rows.Scan(&n.ID, &n.EventKey, &n.Kind, &person, &n.DeviceMAC, &n.Title,
-			&n.Body, &n.URL, &n.Priority, &early, &quiet, &created, &read); err != nil {
+		if err := rows.Scan(&e.ID, &e.EventKey, &e.Kind, &person, &e.PersonName,
+			&e.DeviceMAC, &e.Title, &e.Body, &e.URL, &e.Priority, &early, &created, &read); err != nil {
 			return nil, err
 		}
-		n.PersonID = nullInt64Ptr(person)
-		n.Early = early == 1
-		n.Quiet = quiet == 1
-		n.CreatedAt = time.Unix(created, 0)
+		e.PersonID = nullInt64Ptr(person)
+		e.Early = early == 1
+		e.CreatedAt = time.Unix(created, 0)
 		if read.Valid {
 			t := time.Unix(read.Int64, 0)
-			n.ReadAt = &t
+			e.ReadAt = &t
 		}
-		out = append(out, n)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }
 
-// PendingNotifications returns notifications that still need external delivery.
-// Quiet rows are never pushed. Early rows are optional.
-func (s *Store) PendingNotifications(limit int, includeEarly bool) ([]Notification, error) {
+// PendingEvents returns events that still need external delivery. Early rows
+// are optional.
+func (s *Store) PendingEvents(limit int, includeEarly bool) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT id, event_key, kind, person_id, device_mac, title, body, url, priority,
-		early, quiet, created_at, read_at, pushed_at FROM notifications
-		WHERE pushed_at IS NULL AND quiet = 0`
+	q := `SELECT e.id, e.event_key, e.kind, e.person_id, COALESCE(p.name,''),
+		e.device_mac, e.title, e.body, e.url, e.priority, e.early, e.created_at, e.read_at, e.pushed_at
+		FROM events e LEFT JOIN people p ON p.id = e.person_id
+		WHERE e.pushed_at IS NULL`
 	if !includeEarly {
-		q += ` AND early = 0`
+		q += ` AND e.early = 0`
 	}
-	q += ` ORDER BY id LIMIT ?`
+	q += ` ORDER BY e.id LIMIT ?`
 	rows, err := s.db.Query(q, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Notification
+	var out []Event
 	for rows.Next() {
-		var n Notification
+		var e Event
 		var person, read, pushed sql.NullInt64
-		var early, quiet int
+		var early int
 		var created int64
-		if err := rows.Scan(&n.ID, &n.EventKey, &n.Kind, &person, &n.DeviceMAC, &n.Title,
-			&n.Body, &n.URL, &n.Priority, &early, &quiet, &created, &read, &pushed); err != nil {
+		if err := rows.Scan(&e.ID, &e.EventKey, &e.Kind, &person, &e.PersonName,
+			&e.DeviceMAC, &e.Title, &e.Body, &e.URL, &e.Priority, &early, &created, &read, &pushed); err != nil {
 			return nil, err
 		}
-		n.PersonID = nullInt64Ptr(person)
-		n.Early = early == 1
-		n.Quiet = quiet == 1
-		n.CreatedAt = time.Unix(created, 0)
+		e.PersonID = nullInt64Ptr(person)
+		e.Early = early == 1
+		e.CreatedAt = time.Unix(created, 0)
 		if read.Valid {
 			t := time.Unix(read.Int64, 0)
-			n.ReadAt = &t
+			e.ReadAt = &t
 		}
 		if pushed.Valid {
 			t := time.Unix(pushed.Int64, 0)
-			n.PushedAt = &t
+			e.PushedAt = &t
 		}
-		out = append(out, n)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }
 
-// MarkNotificationPushed records a successful external delivery.
-func (s *Store) MarkNotificationPushed(id int64, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE notifications SET pushed_at = ? WHERE id = ?`, at.Unix(), id)
+// MarkEventPushed records a successful external delivery.
+func (s *Store) MarkEventPushed(id int64, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE events SET pushed_at = ? WHERE id = ?`, at.Unix(), id)
 	return err
 }
 
-// NotificationUnreadCount returns the number of unread notifications.
-func (s *Store) NotificationUnreadCount() (int, error) {
+// EventUnreadCount returns the number of unread events.
+func (s *Store) EventUnreadCount() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE read_at IS NULL`).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE read_at IS NULL`).Scan(&n)
 	return n, err
 }
 
-// MarkNotificationRead marks one notification as read.
-func (s *Store) MarkNotificationRead(id int64, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL`, at.Unix(), id)
+// MarkEventRead marks one event as read.
+func (s *Store) MarkEventRead(id int64, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE events SET read_at = ? WHERE id = ? AND read_at IS NULL`, at.Unix(), id)
 	return err
 }
 
-// MarkAllNotificationsRead marks every notification as read.
-func (s *Store) MarkAllNotificationsRead(at time.Time) error {
-	_, err := s.db.Exec(`UPDATE notifications SET read_at = ? WHERE read_at IS NULL`, at.Unix())
+// MarkAllEventsRead marks every event as read.
+func (s *Store) MarkAllEventsRead(at time.Time) error {
+	_, err := s.db.Exec(`UPDATE events SET read_at = ? WHERE read_at IS NULL`, at.Unix())
 	return err
+}
+
+// BackfillEvents reconstructs the event log from presence intervals and device
+// first-seen times. It is safe to run on every start because event keys dedupe.
+func (s *Store) BackfillEvents(loc *time.Location) error {
+	if loc == nil {
+		loc = time.UTC
+	}
+	var start int64
+	if err := s.db.QueryRow(`SELECT COALESCE(MIN(start_ts),0) FROM person_intervals`).Scan(&start); err != nil {
+		return err
+	}
+	if start <= 0 {
+		return nil
+	}
+	people, err := s.People()
+	if err != nil {
+		return err
+	}
+	names := make(map[int64]string, len(people))
+	for _, p := range people {
+		names[p.ID] = p.Name
+	}
+	type intervalRow struct {
+		personID int64
+		home     int
+		start    int64
+	}
+	rows, err := s.db.Query(`SELECT person_id, home, start_ts FROM person_intervals ORDER BY start_ts`)
+	if err != nil {
+		return err
+	}
+	var intervals []intervalRow
+	for rows.Next() {
+		var row intervalRow
+		if err := rows.Scan(&row.personID, &row.home, &row.start); err != nil {
+			rows.Close()
+			return err
+		}
+		intervals = append(intervals, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, row := range intervals {
+		name := names[row.personID]
+		if name == "" {
+			continue
+		}
+		at := time.Unix(row.start, 0).In(loc)
+		kind, prefix, verb, body := "arrived", "arrive", "arrived", "Home at "+at.Format("15:04")+"."
+		if row.home == 0 {
+			kind, prefix, verb, body = "left", "leave", "left", "Left at "+at.Format("15:04")+"."
+		}
+		personID := row.personID
+		if _, err := s.AddEvent(Event{
+			EventKey: fmt.Sprintf("%s:%d:%d", prefix, row.personID, row.start),
+			Kind:     kind, PersonID: &personID,
+			Title: name + " " + verb, Body: body,
+			URL: fmt.Sprintf("/person/%d", row.personID), CreatedAt: at,
+			ReadAt: &at, PushedAt: &at,
+		}); err != nil {
+			return err
+		}
+	}
+
+	devices, err := s.Devices()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, d := range devices {
+		if d.FirstSeen.IsZero() || d.FirstSeen.Unix() < start || d.FirstSeen.After(now) {
+			continue
+		}
+		parts := []string{"MAC " + d.MAC}
+		if d.Vendor != "" && !strings.EqualFold(d.Vendor, "n/a") {
+			parts = append(parts, d.Vendor)
+		}
+		if d.IP != "" {
+			parts = append(parts, d.IP)
+		}
+		if d.Band != "" {
+			parts = append(parts, d.Band)
+		}
+		if d.Kind != "" && d.Kind != "unknown" {
+			parts = append(parts, d.Kind)
+		}
+		firstSeen := d.FirstSeen.In(loc)
+		if _, err := s.AddEvent(Event{
+			EventKey: "new:" + d.MAC, Kind: "new_device", DeviceMAC: d.MAC,
+			Title: "New device: " + d.DisplayName(), Body: strings.Join(parts, " · "),
+			URL: "/devices", CreatedAt: firstSeen,
+			ReadAt: &firstSeen, PushedAt: &firstSeen,
+		}); err != nil {
+			return err
+		}
+	}
+	// Backfilled history is not news. Events delivered immediately on landing
+	// have matching timestamps, while normal pushes happen at least a moment
+	// later.
+	if _, err := s.db.Exec(`UPDATE events SET read_at = created_at
+		WHERE read_at IS NULL AND pushed_at = created_at`); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Prune deletes closed intervals and old predictions before cutoff.
@@ -984,7 +1157,7 @@ func (s *Store) Prune(cutoff time.Time) error {
 		`DELETE FROM person_intervals WHERE end_ts IS NOT NULL AND end_ts < ?`,
 		`DELETE FROM predictions WHERE made_at < ?`,
 		`DELETE FROM poll_log WHERE ts < ?`,
-		`DELETE FROM notifications WHERE created_at < ?`,
+		`DELETE FROM events WHERE created_at < ?`,
 	}
 	for _, q := range statements {
 		if _, err := s.db.Exec(q, cutoff.Unix()); err != nil {

@@ -62,16 +62,29 @@ the later-return distribution and the dashboard says they are running late.
 Predictions are stored when they are made and scored when the person returns,
 so each person's page reports the average error over recent returns.
 
-**Notifications.** The dashboard has a Notifications tab for arrivals,
-departures, late returns, and new devices. The feed is filtered around one
-recipient person: events about other people are only recorded while the
-recipient is away. Late alerts fire 15 minutes after the expected window.
-New-device alerts only fire for stable, named devices, so randomized phone
-addresses are ignored. Quiet hours still record events, but mark them as quiet.
+**History and events.** The History tab is the household event log. It records
+every person's arrivals and departures, predicted returns, late returns, and
+new devices. Presence history is backfilled from existing intervals on start,
+so the page is useful immediately.
 
-The dashboard feed is the source of truth. An optional ntfy publisher sends
-non-quiet rows to a topic and marks them delivered. Early late estimates stay
-in the feed only, and quiet-hours events are never pushed.
+Once a person's routine is built, two predictive events are added:
+
+- **Due home soon** fires when the predicted return is within
+  `RETURN_SOON_LEAD`.
+- **Late** fires when the person is still away `LATE_WINDOW` after the upper
+  edge of the predicted return window.
+
+Each predictive event is recorded once per away episode. False positives are
+expected while routines are imperfect.
+
+The optional ntfy publisher routes events by topic:
+
+- `home-all` receives every event except late returns.
+- `home-<name>` receives that person's events, including late returns.
+- `home-new` receives new device events.
+
+ntfy creates a topic on first publish, and the bundled `home-*` ACL already
+covers the generated names. Late events deliberately stay out of `home-all`.
 
 ## Local demo
 
@@ -107,14 +120,14 @@ All settings are environment variables.
 | `MIN_EPISODE` | `20m` | Trips shorter than this are ignored by the model |
 | `HISTORY_DAYS` | `120` | Days of interval history kept, pruned daily |
 | `API_TOKEN` | empty | Bearer token required for mutating endpoints |
-| `NOTIFY_RECIPIENT` | empty | Person name or ID used for notification rules; empty disables notifications |
-| `QUIET_HOURS` | empty | Local quiet window, for example `22:00-07:00` |
-| `LATE_AFTER` | `15m` | Grace after the expected return window before a late alert |
-| `NOTIFY_EARLY_LATE` | `true` | Record late events while the model is still learning |
-| `NOTIFY_NEW_DEVICES` | `true` | Record new stable, named devices |
+| `LATE_WINDOW` | `15m` | Grace after the expected return window before a late event |
+| `LATE_AFTER` | `15m` | Alias for `LATE_WINDOW` |
+| `RETURN_SOON_LEAD` | `15m` | How far before the predicted return to emit `Due home soon` |
+| `NOTIFY_EARLY_LATE` | `true` | Record low-confidence late events |
+| `NOTIFY_NEW_DEVICES` | `true` | Record every new device |
 | `DASHBOARD_URL` | empty | Base URL for click links in push notifications |
 | `NTFY_URL` | empty | ntfy base URL, for example `http://ntfy:2586` |
-| `NTFY_TOPIC` | empty | ntfy topic, for example `home-sam` |
+| `NTFY_TOPIC_PREFIX` | `home` | Prefix for generated topics: `home-all`, `home-<name>`, `home-new` |
 | `NTFY_USER` | empty | ntfy user for basic auth |
 | `NTFY_PASSWORD` | empty | ntfy password |
 | `NTFY_PASSWORD_FILE` | | Read the ntfy password from a file |
@@ -165,9 +178,8 @@ docker run -d --name home-presence --restart unless-stopped \
    presence.
 4. Predictions start after the first complete day and improve over the first
    month. Early estimates are marked as learning and can move a lot.
-5. Notifications appear on the Notifications tab once `NOTIFY_RECIPIENT` is set.
-   Arrivals and departures of other people are only recorded while the
-   recipient is away.
+5. The History tab records arrivals, departures, predicted returns, late
+   returns, and new devices. Predictive events start once a routine is built.
 
 If a phone rotates its private Wi-Fi address, it shows up as a new device.
 Assign the new MAC to the same person; history stays with the person, not the
@@ -181,10 +193,12 @@ Read-only endpoints need no credentials. Mutating endpoints require
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/state` | Current people, devices, predictions, router health |
-| GET | `/api/notifications` | Notification feed, newest first |
-| GET | `/api/notifications/count` | Unread notification count |
-| POST | `/api/notifications/read-all` | Mark all notifications read |
-| POST | `/api/notifications/{id}/read` | Mark one notification read |
+| GET | `/api/events` | Event history, newest first |
+| GET | `/api/events/count` | Unread event count |
+| POST | `/api/events/read-all` | Mark all events read |
+| POST | `/api/events/{id}/read` | Mark one event read |
+| GET | `/api/notifications` | Alias for `/api/events` |
+| GET | `/api/notifications/count` | Alias for `/api/events/count` |
 | GET | `/api/people/{id}/routines` | Learned cycle, day types, blocks, medians |
 | GET | `/api/people/{id}/predictions` | Stored predictions and scores |
 | POST | `/api/people` | `{"name":"Alice","color":"#5b8def"}` |

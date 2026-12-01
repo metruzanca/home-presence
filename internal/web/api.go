@@ -71,11 +71,11 @@ type apiRouterStatus struct {
 }
 
 type apiState struct {
-	GeneratedAt         string          `json:"generated_at"`
-	People              []apiPerson     `json:"people"`
-	Unassigned          []apiDevice     `json:"unassigned_devices"`
-	Router              apiRouterStatus `json:"router"`
-	NotificationsUnread int             `json:"notifications_unread"`
+	GeneratedAt  string          `json:"generated_at"`
+	People       []apiPerson     `json:"people"`
+	Unassigned   []apiDevice     `json:"unassigned_devices"`
+	Router       apiRouterStatus `json:"router"`
+	EventsUnread int             `json:"events_unread"`
 }
 
 func (s *Server) handleAPIState(w http.ResponseWriter, r *http.Request) {
@@ -99,8 +99,8 @@ func (s *Server) handleAPIState(w http.ResponseWriter, r *http.Request) {
 		People:      []apiPerson{},
 		Unassigned:  []apiDevice{},
 	}
-	if n, err := s.st.NotificationUnreadCount(); err == nil {
-		out.NotificationsUnread = n
+	if n, err := s.st.EventUnreadCount(); err == nil {
+		out.EventsUnread = n
 	}
 	for _, p := range people {
 		ap := apiPerson{ID: p.ID, Name: p.Name, Slug: p.Slug, Color: p.Color,
@@ -363,27 +363,40 @@ func (s *Server) handleAPICreatePerson(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, p)
 }
 
-func (s *Server) handleAPINotifications(w http.ResponseWriter, r *http.Request) {
-	limit := 100
+func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {
+	query := store.EventQuery{Limit: 100, UnreadOnly: r.URL.Query().Get("unread") == "1"}
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
+			query.Limit = n
 		}
 	}
-	unreadOnly := r.URL.Query().Get("unread") == "1"
-	list, err := s.st.Notifications(limit, unreadOnly)
+	if v := r.URL.Query().Get("before"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			query.BeforeID = n
+		}
+	}
+	if v := r.URL.Query().Get("person"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			query.PersonID = &n
+		}
+	}
+	switch kind := r.URL.Query().Get("kind"); kind {
+	case "new_device", "late", "return_soon", "prediction":
+		query.Kind = kind
+	}
+	list, err := s.st.Events(query)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	if list == nil {
-		list = []store.Notification{}
+		list = []store.Event{}
 	}
-	writeJSON(w, 200, map[string]any{"notifications": list})
+	writeJSON(w, 200, map[string]any{"events": list})
 }
 
-func (s *Server) handleAPINotificationCount(w http.ResponseWriter, r *http.Request) {
-	n, err := s.st.NotificationUnreadCount()
+func (s *Server) handleAPIEventCount(w http.ResponseWriter, r *http.Request) {
+	n, err := s.st.EventUnreadCount()
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
@@ -391,21 +404,21 @@ func (s *Server) handleAPINotificationCount(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, 200, map[string]int{"unread": n})
 }
 
-func (s *Server) handleAPINotificationsReadAll(w http.ResponseWriter, r *http.Request) {
-	if err := s.st.MarkAllNotificationsRead(time.Now()); err != nil {
+func (s *Server) handleAPIEventsReadAll(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.MarkAllEventsRead(time.Now()); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAPINotificationRead(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAPIEventRead(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.st.MarkNotificationRead(id, time.Now()); err != nil {
+	if err := s.st.MarkEventRead(id, time.Now()); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
