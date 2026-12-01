@@ -140,7 +140,8 @@ CREATE TABLE IF NOT EXISTS notifications (
 	early      INTEGER NOT NULL DEFAULT 0,
 	quiet      INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL,
-	read_at    INTEGER
+	read_at    INTEGER,
+	pushed_at  INTEGER
 );
 CREATE INDEX IF NOT EXISTS notifications_created ON notifications(created_at);
 `
@@ -155,6 +156,11 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`DELETE FROM devices
 		WHERE last_seen = 0 AND online = 0 AND person_id IS NULL`); err != nil {
 		return fmt.Errorf("prune unseen devices: %w", err)
+	}
+	// Older notification tables did not have a delivery marker.
+	if _, err := s.db.Exec(`ALTER TABLE notifications ADD COLUMN pushed_at INTEGER`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("add notifications.pushed_at: %w", err)
 	}
 	return nil
 }
@@ -776,6 +782,7 @@ type Notification struct {
 	Quiet     bool       `json:"quiet"`
 	CreatedAt time.Time  `json:"created_at"`
 	ReadAt    *time.Time `json:"read_at,omitempty"`
+	PushedAt  *time.Time `json:"-"`
 }
 
 // AddNotification inserts a notification unless its event key already exists.
@@ -843,6 +850,57 @@ func (s *Store) Notifications(limit int, unreadOnly bool) ([]Notification, error
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// PendingNotifications returns notifications that still need external delivery.
+// Quiet rows are never pushed. Early rows are optional.
+func (s *Store) PendingNotifications(limit int, includeEarly bool) ([]Notification, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := `SELECT id, event_key, kind, person_id, device_mac, title, body, url, priority,
+		early, quiet, created_at, read_at, pushed_at FROM notifications
+		WHERE pushed_at IS NULL AND quiet = 0`
+	if !includeEarly {
+		q += ` AND early = 0`
+	}
+	q += ` ORDER BY id LIMIT ?`
+	rows, err := s.db.Query(q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Notification
+	for rows.Next() {
+		var n Notification
+		var person, read, pushed sql.NullInt64
+		var early, quiet int
+		var created int64
+		if err := rows.Scan(&n.ID, &n.EventKey, &n.Kind, &person, &n.DeviceMAC, &n.Title,
+			&n.Body, &n.URL, &n.Priority, &early, &quiet, &created, &read, &pushed); err != nil {
+			return nil, err
+		}
+		n.PersonID = nullInt64Ptr(person)
+		n.Early = early == 1
+		n.Quiet = quiet == 1
+		n.CreatedAt = time.Unix(created, 0)
+		if read.Valid {
+			t := time.Unix(read.Int64, 0)
+			n.ReadAt = &t
+		}
+		if pushed.Valid {
+			t := time.Unix(pushed.Int64, 0)
+			n.PushedAt = &t
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// MarkNotificationPushed records a successful external delivery.
+func (s *Store) MarkNotificationPushed(id int64, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE notifications SET pushed_at = ? WHERE id = ?`, at.Unix(), id)
+	return err
 }
 
 // NotificationUnreadCount returns the number of unread notifications.

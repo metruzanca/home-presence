@@ -56,8 +56,11 @@ departures, late returns, and new devices. The feed is filtered around one
 recipient person: events about other people are only recorded while the
 recipient is away. Late alerts fire 15 minutes after the expected window.
 New-device alerts only fire for stable, named devices, so randomized phone
-addresses are ignored. Quiet hours still record events, but mark them as quiet
-and keep them out of any future push delivery.
+addresses are ignored. Quiet hours still record events, but mark them as quiet.
+
+The dashboard feed is the source of truth. An optional ntfy publisher sends
+non-quiet rows to a topic and marks them delivered. Early late estimates stay
+in the feed only, and quiet-hours events are never pushed.
 
 ## Local demo
 
@@ -98,7 +101,14 @@ All settings are environment variables.
 | `LATE_AFTER` | `15m` | Grace after the expected return window before a late alert |
 | `NOTIFY_EARLY_LATE` | `true` | Record late events while the model is still learning |
 | `NOTIFY_NEW_DEVICES` | `true` | Record new stable, named devices |
-| `DASHBOARD_URL` | empty | Reserved for absolute links in a future push channel |
+| `DASHBOARD_URL` | empty | Base URL for click links in push notifications |
+| `NTFY_URL` | empty | ntfy base URL, for example `http://ntfy:2586` |
+| `NTFY_TOPIC` | empty | ntfy topic, for example `home-sam` |
+| `NTFY_USER` | empty | ntfy user for basic auth |
+| `NTFY_PASSWORD` | empty | ntfy password |
+| `NTFY_PASSWORD_FILE` | | Read the ntfy password from a file |
+| `NTFY_EARLY` | `false` | Also push early late estimates |
+| `NTFY_INTERVAL` | `10s` | Delivery and retry interval |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `DEV_MOCK` | `false` | Use the synthetic router |
 | `DEV_SEED` | `false` | Seed demo people and history |

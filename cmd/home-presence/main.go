@@ -166,6 +166,17 @@ func run() error {
 		}
 	}
 
+	publisher := notify.NewPublisher(st, notify.PublisherConfig{
+		URL: cfg.NtfyURL, Topic: cfg.NtfyTopic, User: cfg.NtfyUser,
+		Password: cfg.NtfyPassword, DashboardURL: cfg.DashboardURL,
+		Early: cfg.NtfyEarly, Interval: cfg.NtfyInterval,
+	}, log)
+	if publisher != nil {
+		log.Info("ntfy publisher enabled", "url", cfg.NtfyURL, "topic", cfg.NtfyTopic)
+	} else if cfg.NtfyURL != "" || cfg.NtfyTopic != "" {
+		log.Warn("ntfy publisher disabled", "reason", "NTFY_URL and NTFY_TOPIC are both required")
+	}
+
 	col := collector.New(src, st, cfg.PollInterval, cfg.GraceOff, log)
 	col.SetHooks(collector.Hooks{
 		OnPersonChange: func(personID int64, home bool, at time.Time) {
@@ -206,6 +217,9 @@ func run() error {
 	defer stop()
 
 	go col.Run(ctx)
+	if publisher != nil {
+		go publisher.Run(ctx)
+	}
 	go pruneLoop(ctx, st, cfg, log)
 
 	httpSrv := &http.Server{

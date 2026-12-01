@@ -41,6 +41,14 @@ type Config struct {
 	NotifyNewDevices bool
 	DashboardURL     string
 
+	// Optional ntfy push delivery.
+	NtfyURL      string
+	NtfyTopic    string
+	NtfyUser     string
+	NtfyPassword string
+	NtfyEarly    bool
+	NtfyInterval time.Duration
+
 	LogLevel string
 }
 
@@ -69,6 +77,20 @@ func Load() (*Config, error) {
 		NotifyEarlyLate:  envBool("NOTIFY_EARLY_LATE", true),
 		NotifyNewDevices: envBool("NOTIFY_NEW_DEVICES", true),
 		DashboardURL:     env("DASHBOARD_URL", ""),
+
+		NtfyURL:      env("NTFY_URL", ""),
+		NtfyTopic:    env("NTFY_TOPIC", ""),
+		NtfyUser:     env("NTFY_USER", ""),
+		NtfyEarly:    envBool("NTFY_EARLY", false),
+		NtfyInterval: envDuration("NTFY_INTERVAL", 10*time.Second),
+	}
+	c.NtfyPassword = os.Getenv("NTFY_PASSWORD")
+	if file := os.Getenv("NTFY_PASSWORD_FILE"); file != "" && c.NtfyPassword == "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("read NTFY_PASSWORD_FILE: %w", err)
+		}
+		c.NtfyPassword = strings.TrimSpace(string(b))
 	}
 
 	c.RouterPassword = os.Getenv("ROUTER_PASSWORD")
@@ -91,6 +113,9 @@ func Load() (*Config, error) {
 	}
 	if c.LateAfter < time.Minute {
 		c.LateAfter = 15 * time.Minute
+	}
+	if c.NtfyInterval < time.Second {
+		c.NtfyInterval = 10 * time.Second
 	}
 	return c, nil
 }

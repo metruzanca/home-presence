@@ -335,3 +335,53 @@ func TestNotifications(t *testing.T) {
 		t.Fatalf("unread after read all = %d", count)
 	}
 }
+
+func TestPendingNotifications(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().Truncate(time.Second)
+
+	add := func(key, kind string, early, quiet bool) int64 {
+		ok, err := s.AddNotification(Notification{
+			EventKey: key, Kind: kind, Title: key, Body: "body",
+			Priority: "default", Early: early, Quiet: quiet, CreatedAt: now,
+		})
+		if err != nil || !ok {
+			t.Fatalf("add %s: ok=%v err=%v", key, ok, err)
+		}
+		list, _ := s.Notifications(10, false)
+		return list[0].ID
+	}
+
+	normalID := add("normal", "late", false, false)
+	add("quiet", "left", false, true)
+	add("early", "late", true, false)
+
+	pending, err := s.PendingNotifications(10, false)
+	if err != nil || len(pending) != 1 || pending[0].ID != normalID {
+		t.Fatalf("pending = %+v err=%v", pending, err)
+	}
+	withEarly, _ := s.PendingNotifications(10, true)
+	if len(withEarly) != 2 {
+		t.Fatalf("pending with early = %+v", withEarly)
+	}
+	for _, n := range withEarly {
+		if n.Quiet {
+			t.Fatalf("quiet row was pending: %+v", n)
+		}
+	}
+
+	if err := s.MarkNotificationPushed(normalID, now); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ = s.PendingNotifications(10, false)
+	if len(pending) != 0 {
+		t.Fatalf("normal row still pending: %+v", pending)
+	}
+	pending, _ = s.PendingNotifications(10, true)
+	if len(pending) != 1 || !pending[0].Early {
+		t.Fatalf("early row should remain pending: %+v", pending)
+	}
+	if pending[0].PushedAt != nil {
+		t.Fatalf("early row should not be marked pushed: %+v", pending[0])
+	}
+}
