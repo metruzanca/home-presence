@@ -36,8 +36,8 @@
           </label>
           <button class="btn ghost small" type="submit">Save cycle</button>
           <span class="muted small">
-            {{if eq .DetectedConfidence "manual"}}manual {{.CycleWeeks}}-week override
-            {{else if eq .DetectedConfidence "off"}}cycle detection off
+            {{if eq .CycleMode "manual"}}manual {{.CycleWeeks}}-week override
+            {{else if eq .CycleMode "off"}}cycle detection off
             {{else if .DetectedConfidence}}detected {{.DetectedCycleWeeks}} week{{if ne .DetectedCycleWeeks 1}}s{{end}} ({{.DetectedConfidence}})
             {{else}}not detected yet{{end}}
           </span>

@@ -124,6 +124,26 @@ func TestCycleDetectionIgnoresPhase(t *testing.T) {
 	}
 }
 
+func TestManualCycleBeforeHistory(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Now()
+	p, err := st.CreatePerson("New", "new-cycle", "#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdatePersonCycle(p.ID, "manual", 2, midnight(now.In(loc), loc)); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, loc, 20*time.Minute)
+	m, err := e.Model(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.CycleWeeks != 2 || m.Keys != 14 || m.CycleMode != "manual" {
+		t.Fatalf("empty manual model: weeks=%d keys=%d mode=%q", m.CycleWeeks, m.Keys, m.CycleMode)
+	}
+}
+
 func TestManualCycleOverride(t *testing.T) {
 	st, loc := testStore(t)
 	now := time.Now()
