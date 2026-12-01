@@ -1,14 +1,14 @@
 {{define "content"}}
 <div class="page-head">
   <div>
-    <h1>Settings</h1>
+    <h1><span class="icon">{{template "settings"}}</span>Settings</h1>
     <p class="muted">People, runtime configuration, and router health.</p>
   </div>
 </div>
 
 <div class="grid2">
   <section class="card">
-    <h2>People</h2>
+    <h2><span class="icon">{{template "users"}}</span>People</h2>
     {{if .People}}
     <ul class="people-list">
       {{range .People}}
@@ -17,7 +17,7 @@
           <span class="avatar small" style="--c:{{.Color}}">{{initial .Name}}</span>
           <span>{{.Name}}</span>
           <form method="post" action="/people/{{.ID}}/delete" onsubmit="return confirm('Remove this person? Devices are unassigned, history is kept.')">
-            <button class="btn ghost small" type="submit">Remove</button>
+            <button class="btn ghost danger small" type="submit"><span class="icon">{{template "trash-2"}}</span>Remove</button>
           </form>
         </div>
         <form class="cycle-form" method="post" action="/people/{{.ID}}/cycle">
@@ -34,7 +34,7 @@
           <label>Anchor
             <input type="date" name="cycle_anchor" value="{{anchorinput .CycleAnchor $.Now}}" title="Sets which week is labelled A">
           </label>
-          <button class="btn ghost small" type="submit">Save cycle</button>
+          <button class="btn ghost small" type="submit"><span class="icon">{{template "check"}}</span>Save cycle</button>
           <span class="muted small">
             {{if eq .CycleMode "manual"}}manual {{.CycleWeeks}}-week override
             {{else if eq .CycleMode "off"}}cycle detection off
@@ -51,13 +51,13 @@
       <label for="name">Add a person</label>
       <div class="row">
         <input id="name" name="name" placeholder="Name" required maxlength="40">
-        <button class="btn" type="submit">Add</button>
+        <button class="btn" type="submit"><span class="icon">{{template "plus"}}</span>Add</button>
       </div>
     </form>
   </section>
 
   <section class="card">
-    <h2>Router</h2>
+    <h2><span class="icon">{{template "router"}}</span>Router</h2>
     <p>
       {{if .Health.OK}}<span class="pill on">connected</span>{{else}}<span class="pill off">not connected</span>{{end}}
       {{if .Health.Age}}<span class="muted small">last poll {{.Health.Age}} ago</span>{{end}}
@@ -73,7 +73,7 @@
 </div>
 
 <section class="card">
-  <h2>How it works</h2>
+  <h2><span class="icon">{{template "info"}}</span>How it works</h2>
   <ol class="explain">
     <li>The collector polls the router every poll interval and records only state changes, not samples.</li>
     <li>A device counts as home while its station record exists and reports online. Departures need the grace period, so a brief Wi-Fi hiccup is ignored.</li>

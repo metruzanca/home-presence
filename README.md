@@ -5,7 +5,7 @@ and predicts when they will be back. It reads the station table of a Verizon
 FiOS CR1000A router, so presence is real Wi-Fi association state, not a ping
 guess.
 
-A single ~14 MB static binary in a container, with SQLite for history. Small
+A single static binary in a container, with SQLite for history. Small
 enough for a Raspberry Pi Zero, and it runs anywhere Docker and Go do.
 
 ## How it works

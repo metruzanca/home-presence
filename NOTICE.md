@@ -11,10 +11,18 @@ Source: the certificate is also distributed by
 [Brishen/verizon_router_client](https://github.com/Brishen/verizon_router_client)
 under the MIT license.
 
+## Icons
+
+The interface uses [Lucide](https://lucide.dev) icons, which are ISC licensed,
+through the Go package
+[`github.com/dimmerz92/go-lucide-icons`](https://github.com/dimmerz92/go-lucide-icons)
+(MIT). The home icon is also used as the favicon.
+
 ## Go dependencies
 
 Runtime dependency licenses are declared by each module in `go.mod`. The main
-runtime dependency is `modernc.org/sqlite`, which is BSD-3-Clause.
+runtime dependencies are `modernc.org/sqlite` (BSD-3-Clause) and
+`github.com/dimmerz92/go-lucide-icons` (MIT).
 
 ## Trademarks
 

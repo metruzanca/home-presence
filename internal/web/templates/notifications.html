@@ -1,12 +1,12 @@
 {{define "content"}}
 <div class="page-head">
   <div>
-    <h1>Notifications</h1>
+    <h1><span class="icon">{{template "bell"}}</span>Notifications</h1>
     <p class="muted">Arrivals, departures, late returns, and new devices.</p>
   </div>
   {{if .Unread}}
   <form method="post" action="/notifications/read-all">
-    <button class="btn small" type="submit">Mark all read</button>
+    <button class="btn small" type="submit"><span class="icon">{{template "check-check"}}</span>Mark all read</button>
   </form>
   {{end}}
 </div>
@@ -27,7 +27,7 @@
     </div>
     {{if .Unread}}
     <form method="post" action="/notifications/{{.ID}}/read">
-      <button class="btn ghost small" type="submit">Mark read</button>
+      <button class="btn ghost small" type="submit"><span class="icon">{{template "check"}}</span>Mark read</button>
     </form>
     {{end}}
   </div>

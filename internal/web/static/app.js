@@ -58,3 +58,32 @@
     if (!document.hidden) refresh();
   });
 })();
+
+// Collapse the navigation into a menu button on narrow screens.
+(function () {
+  const topbar = document.querySelector("[data-topbar]");
+  const toggle = document.querySelector("[data-nav-toggle]");
+  if (!topbar || !toggle) return;
+
+  function setOpen(open) {
+    topbar.classList.toggle("nav-open", open);
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  }
+
+  toggle.addEventListener("click", function () {
+    setOpen(!topbar.classList.contains("nav-open"));
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") setOpen(false);
+  });
+  document.addEventListener("click", function (event) {
+    if (!topbar.contains(event.target)) setOpen(false);
+  });
+  document.querySelectorAll(".nav a").forEach(function (link) {
+    link.addEventListener("click", function () { setOpen(false); });
+  });
+  window.addEventListener("resize", function () {
+    if (window.innerWidth > 720) setOpen(false);
+  });
+})();

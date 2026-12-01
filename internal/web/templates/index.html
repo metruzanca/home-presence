@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-head">
   <div>
-    <h1>Who is home</h1>
+    <h1><span class="icon">{{template "users"}}</span>Who is home</h1>
     <p class="muted">Presence from the router's station table.{{if .DataSince}} Learning from data since {{.DataSince}}.{{end}}</p>
   </div>
   <div class="counts">

@@ -43,7 +43,8 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 	}
 	js, _ := assets.ReadFile("static/app.js")
 	css, _ := assets.ReadFile("static/app.css")
-	sum := sha256.Sum256(append(js, css...))
+	favicon, _ := assets.ReadFile("static/favicon.svg")
+	sum := sha256.Sum256(append(append(js, css...), favicon...))
 	s.assetVersion = hex.EncodeToString(sum[:])[:8]
 	pages := []string{"index.html", "person.html", "devices.html", "settings.html", "notifications.html"}
 	for _, page := range pages {
@@ -73,6 +74,9 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 		t, err := template.New("layout").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/"+page)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", page, err)
+		}
+		if err := addIcons(t); err != nil {
+			return nil, fmt.Errorf("parse %s icons: %w", page, err)
 		}
 		s.tmpl[page] = t
 	}

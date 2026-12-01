@@ -5,19 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>{{.Title}} · Home Presence</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{.AssetVersion}}">
 <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="/"><span class="brand-dot"></span>Home Presence</a>
-  <nav class="nav">
-    <a href="/" class="{{if eq .Nav "home"}}active{{end}}">Overview</a>
-    <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}">Devices</a>
-    <a href="/notifications" data-notifications-link class="{{if eq .Nav "notifications"}}active{{end}}">Notifications{{if .Unread}}<span class="nav-count">{{.Unread}}</span>{{end}}</a>
-    <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
+<header class="topbar" data-topbar>
+  <a class="brand" href="/">Home Presence</a>
+  <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav" data-nav-toggle>
+    <span class="icon nav-open-icon">{{template "menu"}}</span>
+    <span class="icon nav-close-icon">{{template "x"}}</span>
+  </button>
+  <nav class="nav" id="site-nav">
+    <a href="/" class="{{if eq .Nav "home"}}active{{end}}"><span class="icon">{{template "house"}}</span>Overview</a>
+    <a href="/devices" class="{{if eq .Nav "devices"}}active{{end}}"><span class="icon">{{template "monitor"}}</span>Devices</a>
+    <a href="/notifications" data-notifications-link class="{{if eq .Nav "notifications"}}active{{end}}"><span class="icon">{{template "bell"}}</span>Notifications{{if .Unread}}<span class="nav-count">{{.Unread}}</span>{{end}}</a>
+    <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}"><span class="icon">{{template "settings"}}</span>Settings</a>
   </nav>
   <div class="router {{if .Health.OK}}ok{{else}}bad{{end}}" title="{{if .Health.Err}}{{.Health.Err}}{{else}}Last poll {{.Health.Age}} ago{{end}}">
-    <span class="router-dot"></span>{{if .Health.OK}}Router ok{{else}}Router down{{end}}
+    <span class="icon">{{template "router"}}</span>{{if .Health.OK}}Router ok{{else}}Router down{{end}}
   </div>
 </header>
 <main class="wrap">

@@ -2,7 +2,10 @@ module home-presence
 
 go 1.26.0
 
-require modernc.org/sqlite v1.63.0
+require (
+	github.com/dimmerz92/go-lucide-icons v1.18.0
+	modernc.org/sqlite v1.63.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
