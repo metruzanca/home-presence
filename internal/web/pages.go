@@ -92,6 +92,12 @@ type personView struct {
 	PresenceDevices []deviceView
 	OtherDevices    []deviceView
 	Samples         int
+	CycleWeeks      int
+	CycleLabel      string
+	CycleMode       string
+	CycleAnchor     string
+	DetectedWeeks   int
+	DetectedConf    string
 	Heatmap         template.HTML
 	Strip           template.HTML
 	Episodes        []episodeView
@@ -359,8 +365,65 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func cycleSummary(m *routines.PersonModel) string {
+	if m.CycleWeeks > 1 {
+		base := fmt.Sprintf("%d-week cycle", m.CycleWeeks)
+		switch m.CycleMode {
+		case "manual":
+			return base + " (manual)"
+		case "off":
+			return "weekly (cycle off)"
+		default:
+			if m.DetectedConfidence != "" {
+				return base + " (auto, " + m.DetectedConfidence + ")"
+			}
+			return base + " (auto)"
+		}
+	}
+	if m.DetectedWeeks > 1 {
+		return fmt.Sprintf("weekly, possible %d-week cycle (%s)", m.DetectedWeeks, m.DetectedConfidence)
+	}
+	return "weekly"
+}
+
+func (s *Server) handleUpdatePersonCycle(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", 400)
+		return
+	}
+	mode := r.FormValue("cycle_mode")
+	weeks, _ := strconv.Atoi(r.FormValue("cycle_weeks"))
+	if weeks < 1 || weeks > 4 {
+		weeks = 1
+	}
+	var anchor time.Time
+	if v := strings.TrimSpace(r.FormValue("cycle_anchor")); v != "" {
+		if t, err := time.ParseInLocation("2006-01-02", v, s.loc); err == nil {
+			anchor = t
+		}
+	}
+	if err := s.st.UpdatePersonCycle(id, mode, weeks, anchor); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.engine.Invalidate(id)
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	people, _ := s.st.People()
+	// Refresh detection results before showing the forms.
+	for _, p := range people {
+		_, _ = s.engine.Model(p.ID)
+	}
+	if refreshed, err := s.st.People(); err == nil {
+		people = refreshed
+	}
 	s.render(w, "settings.html", settingsData{
 		Base:   s.base("Settings", "settings"),
 		People: people,
@@ -444,6 +507,14 @@ func (s *Server) personView(p store.Person, devices []store.Device, owners map[i
 	model, err := s.engine.Model(p.ID)
 	if err == nil && model != nil {
 		v.Samples = model.TotalDays
+		v.CycleWeeks = model.CycleWeeks
+		v.CycleMode = model.CycleMode
+		v.DetectedWeeks = model.DetectedWeeks
+		v.DetectedConf = model.DetectedConfidence
+		if !model.CycleAnchor.IsZero() {
+			v.CycleAnchor = model.CycleAnchor.In(s.loc).Format("2006-01-02")
+		}
+		v.CycleLabel = cycleSummary(model)
 		v.Heatmap = s.heatmap(model, p.Color, time.Now())
 		v.Routine = routineViews(model)
 	}

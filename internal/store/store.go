@@ -49,11 +49,17 @@ func (s *Store) Close() error { return s.db.Close() }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS people (
-	id          INTEGER PRIMARY KEY AUTOINCREMENT,
-	name        TEXT NOT NULL,
-	slug        TEXT NOT NULL UNIQUE,
-	color       TEXT NOT NULL DEFAULT '#5b8def',
-	created_at  INTEGER NOT NULL
+	id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+	name                 TEXT NOT NULL,
+	slug                 TEXT NOT NULL UNIQUE,
+	color                TEXT NOT NULL DEFAULT '#5b8def',
+	created_at           INTEGER NOT NULL,
+	cycle_mode           TEXT NOT NULL DEFAULT 'auto',
+	cycle_weeks          INTEGER NOT NULL DEFAULT 1,
+	cycle_anchor         INTEGER NOT NULL DEFAULT 0,
+	detected_cycle_weeks INTEGER NOT NULL DEFAULT 1,
+	detected_confidence  TEXT NOT NULL DEFAULT '',
+	detected_at          INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS devices (
@@ -162,6 +168,19 @@ func (s *Store) migrate() error {
 		!strings.Contains(err.Error(), "duplicate column name") {
 		return fmt.Errorf("add notifications.pushed_at: %w", err)
 	}
+	personColumns := []string{
+		`ALTER TABLE people ADD COLUMN cycle_mode TEXT NOT NULL DEFAULT 'auto'`,
+		`ALTER TABLE people ADD COLUMN cycle_weeks INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE people ADD COLUMN cycle_anchor INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE people ADD COLUMN detected_cycle_weeks INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE people ADD COLUMN detected_confidence TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE people ADD COLUMN detected_at INTEGER NOT NULL DEFAULT 0`,
+	}
+	for _, stmt := range personColumns {
+		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return fmt.Errorf("add people cycle column: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -217,11 +236,17 @@ func (d Device) DisplayName() string {
 
 // Person is a tracked human.
 type Person struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Slug      string    `json:"slug"`
-	Color     string    `json:"color"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                 int64     `json:"id"`
+	Name               string    `json:"name"`
+	Slug               string    `json:"slug"`
+	Color              string    `json:"color"`
+	CreatedAt          time.Time `json:"created_at"`
+	CycleMode          string    `json:"cycle_mode"`
+	CycleWeeks         int       `json:"cycle_weeks"`
+	CycleAnchor        time.Time `json:"cycle_anchor,omitempty"`
+	DetectedCycleWeeks int       `json:"detected_cycle_weeks"`
+	DetectedConfidence string    `json:"detected_confidence,omitempty"`
+	DetectedAt         time.Time `json:"detected_at,omitempty"`
 }
 
 // Interval is one contiguous state span.
@@ -544,7 +569,9 @@ func nullInt64Ptr(v sql.NullInt64) *int64 {
 
 // People returns all people.
 func (s *Store) People() ([]Person, error) {
-	rows, err := s.db.Query(`SELECT id, name, slug, color, created_at FROM people ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id, name, slug, color, created_at,
+		cycle_mode, cycle_weeks, cycle_anchor, detected_cycle_weeks, detected_confidence, detected_at
+		FROM people ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -552,11 +579,14 @@ func (s *Store) People() ([]Person, error) {
 	var out []Person
 	for rows.Next() {
 		var p Person
-		var created int64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.Color, &created); err != nil {
+		var created, anchor, detectedAt int64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.Color, &created,
+			&p.CycleMode, &p.CycleWeeks, &anchor, &p.DetectedCycleWeeks, &p.DetectedConfidence, &detectedAt); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = fromUnix(created)
+		p.CycleAnchor = fromUnix(anchor)
+		p.DetectedAt = fromUnix(detectedAt)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -571,7 +601,30 @@ func (s *Store) CreatePerson(name, slug, color string) (*Person, error) {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &Person{ID: id, Name: name, Slug: slug, Color: color, CreatedAt: now}, nil
+	return &Person{
+		ID: id, Name: name, Slug: slug, Color: color, CreatedAt: now,
+		CycleMode: "auto", CycleWeeks: 1, DetectedCycleWeeks: 1,
+	}, nil
+}
+
+// UpdatePersonCycle sets the per-person cycle preference.
+func (s *Store) UpdatePersonCycle(id int64, mode string, weeks int, anchor time.Time) error {
+	if mode != "auto" && mode != "off" && mode != "manual" {
+		mode = "auto"
+	}
+	if weeks < 1 || weeks > 4 {
+		weeks = 1
+	}
+	_, err := s.db.Exec(`UPDATE people SET cycle_mode = ?, cycle_weeks = ?, cycle_anchor = ? WHERE id = ?`,
+		mode, weeks, toUnix(anchor), id)
+	return err
+}
+
+// SetDetectedCycle records the latest automatic cycle detection.
+func (s *Store) SetDetectedCycle(id int64, weeks int, confidence string, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE people SET detected_cycle_weeks = ?, detected_confidence = ?, detected_at = ? WHERE id = ?`,
+		weeks, confidence, at.Unix(), id)
+	return err
 }
 
 // DeletePerson removes a person and unassigns their devices.

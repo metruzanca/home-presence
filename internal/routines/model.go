@@ -1,16 +1,12 @@
-// Package routines learns weekly presence patterns and predicts returns.
-//
-// The model works on a smoothed "probability home" curve per weekday. Days
-// without an absence never contribute a departure to the timing estimates, so
-// a day off cannot drag the learned departure time. Times are summarized with a
-// weighted median and MAD, so a single late day is ignored, while a persistent
-// change gradually takes over because older weeks decay.
+// Package routines learns weekly or multi-week presence patterns and predicts
+// returns. Presence is modelled per cycle key: week parity plus weekday.
 package routines
 
 import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,16 +21,20 @@ const (
 	DayMinutes = 1440
 )
 
-var weekdayNames = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
-
-// ModelWindow is how much history is considered.
-const ModelWindow = 84 * 24 * time.Hour
+// ModelWindow is how much history is considered. Sixteen weeks gives eight
+// samples per key for a two-week cycle.
+const ModelWindow = 112 * 24 * time.Hour
 
 // HalfLifeWeeks controls how fast older weeks decay.
 const HalfLifeWeeks = 3.0
 
-// MaxSamplesPerWeekday is how many occurrences of a weekday are averaged.
-const MaxSamplesPerWeekday = 8
+// MaxSamplesPerKey is how many occurrences of a weekday/parity are averaged.
+const MaxSamplesPerKey = 8
+
+var weekdayNames = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+
+// Monday-first display order.
+var weekdayOrder = []int{1, 2, 3, 4, 5, 6, 0}
 
 // Engine caches per-person models.
 type Engine struct {
@@ -79,19 +79,21 @@ type Block struct {
 	SupportDays int
 }
 
-// DayType groups weekdays that look alike.
+// DayType groups cycle keys that look alike.
 type DayType struct {
 	Name     string
-	Weekdays []int
+	Keys     []int
 	Curve    [Bins]float64
 	AwayFrac float64
 	Blocks   []Block
 	Samples  int
 }
 
-// DayModel is the learned curve for one weekday.
+// DayModel is the learned curve for one cycle key.
 type DayModel struct {
+	Key      int
 	Weekday  int
+	Week     int
 	Samples  int
 	Curve    [Bins]float64
 	AwayFrac float64
@@ -99,13 +101,19 @@ type DayModel struct {
 
 // PersonModel is everything learned about one person.
 type PersonModel struct {
-	PersonID    int64
-	GeneratedAt time.Time
-	Days        [7]DayModel
-	Types       []DayType
-	WeekdayType [7]int
-	TotalDays   int
-	Learning    bool
+	PersonID           int64
+	GeneratedAt        time.Time
+	CycleWeeks         int
+	CycleMode          string
+	CycleAnchor        time.Time
+	DetectedWeeks      int
+	DetectedConfidence string
+	Keys               int
+	Days               []DayModel
+	Types              []DayType
+	KeyType            []int
+	TotalDays          int
+	Learning           bool
 }
 
 // Model returns the cached or freshly computed model for a person.
@@ -136,46 +144,67 @@ type daySample struct {
 }
 
 func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
+	person := e.person(personID)
+	cycleMode := person.CycleMode
+	if cycleMode == "" {
+		cycleMode = "auto"
+	}
+	anchor := e.anchor(person)
+
 	from := now.Add(-ModelWindow)
-	to := now
-	intervals, err := e.st.PersonIntervals(personID, from, to)
+	intervals, err := e.st.PersonIntervals(personID, from, now)
 	if err != nil {
 		return nil, err
 	}
-	if len(intervals) == 0 {
-		m := &PersonModel{PersonID: personID, GeneratedAt: now, Learning: true}
-		for w := 0; w < 7; w++ {
-			m.WeekdayType[w] = -1
-		}
-		return m, nil
+	days := e.daySamples(intervals, now)
+	if len(days) == 0 {
+		return e.emptyModel(personID, now, person, cycleMode, anchor), nil
 	}
-	intervals = clipIntervals(intervals, from, to)
+	intervals = clipIntervals(intervals, from, now)
 	episodes := presence.Episodes(intervals)
 
-	samples := e.samples(intervals, now)
-	m := &PersonModel{PersonID: personID, GeneratedAt: now, TotalDays: len(samples)}
-	m.Learning = len(samples) < 10
-	for w := 0; w < 7; w++ {
-		m.WeekdayType[w] = -1
+	detected, confidence := detectCycle(days, anchor, e.loc)
+	effective := 1
+	switch cycleMode {
+	case "off":
+		detected, confidence = 1, "off"
+	case "manual":
+		effective = clampCycle(person.CycleWeeks)
+		detected, confidence = effective, "manual"
+	default:
+		if confidence == "high" || confidence == "medium" {
+			effective = detected
+		}
+	}
+	if effective < 1 {
+		effective = 1
+	}
+	if detected != person.DetectedCycleWeeks || confidence != person.DetectedConfidence {
+		_ = e.st.SetDetectedCycle(personID, detected, confidence, now)
 	}
 
-	// Per-weekday weighted curves.
-	for _, s := range samples {
-		d := &m.Days[s.Weekday]
-		d.Samples++
-		d.Curve = addCurve(d.Curve, binCurve(s.Home), s.Weight)
+	keys := 7 * effective
+	m := &PersonModel{
+		PersonID: personID, GeneratedAt: now, CycleWeeks: effective, CycleMode: cycleMode,
+		CycleAnchor: anchor, DetectedWeeks: detected, DetectedConfidence: confidence,
+		Keys: keys, Days: make([]DayModel, keys), KeyType: make([]int, keys),
+		TotalDays: len(days),
 	}
-	for w := 0; w < 7; w++ {
-		d := &m.Days[w]
-		if d.Samples == 0 {
-			continue
-		}
-		// addCurve accumulated weighted sums; divide by total weight.
+	for k := 0; k < keys; k++ {
+		m.KeyType[k] = -1
+	}
+
+	grouped := e.groupSamples(days, anchor, effective)
+	for k := 0; k < keys; k++ {
+		d := &m.Days[k]
+		d.Key = k
+		d.Weekday = k % 7
+		d.Week = k / 7
 		total := 0.0
-		for _, s := range samples {
-			if s.Weekday == w {
-				total += s.Weight
-			}
+		for _, s := range grouped[k] {
+			d.Samples++
+			d.Curve = addCurve(d.Curve, binCurve(s.Home), s.Weight)
+			total += s.Weight
 		}
 		if total > 0 {
 			for i := range d.Curve {
@@ -186,23 +215,80 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 		d.AwayFrac = awayFraction(d.Curve)
 	}
 
-	m.Types, m.WeekdayType = e.buildTypes(m.Days, episodes, now)
+	learnDays := 10
+	if effective > 1 {
+		if d := 7 * effective * 3; d > learnDays {
+			learnDays = d
+		}
+	}
+	m.Learning = len(days) < learnDays
+
+	m.Types, m.KeyType = e.buildTypes(m.Days, episodes, now, anchor, effective)
 	return m, nil
 }
 
-// samples builds one entry per complete local day, most recent last.
-func (e *Engine) samples(intervals []store.Interval, now time.Time) []daySample {
+func (e *Engine) emptyModel(personID int64, now time.Time, person store.Person, mode string, anchor time.Time) *PersonModel {
+	cycle, detected, confidence := 1, 1, "low"
+	switch mode {
+	case "manual":
+		cycle = clampCycle(person.CycleWeeks)
+		detected, confidence = cycle, "manual"
+	case "off":
+		detected, confidence = 1, "off"
+	}
+	keys := 7 * cycle
+	m := &PersonModel{
+		PersonID: personID, GeneratedAt: now, CycleWeeks: cycle, CycleMode: mode,
+		CycleAnchor: anchor, DetectedWeeks: detected, DetectedConfidence: confidence,
+		Keys: keys, Days: make([]DayModel, keys), KeyType: make([]int, keys), Learning: true,
+	}
+	for i := range m.KeyType {
+		m.KeyType[i] = -1
+	}
+	return m
+}
+
+func (e *Engine) person(id int64) store.Person {
+	people, err := e.st.People()
+	if err == nil {
+		for _, p := range people {
+			if p.ID == id {
+				return p
+			}
+		}
+	}
+	return store.Person{ID: id, CycleMode: "auto", CycleWeeks: 1}
+}
+
+func (e *Engine) anchor(p store.Person) time.Time {
+	if !p.CycleAnchor.IsZero() {
+		return mondayOf(p.CycleAnchor.In(e.loc), e.loc)
+	}
+	// A stable Monday so parity is deterministic even without a display anchor.
+	return time.Date(2000, 1, 3, 0, 0, 0, 0, e.loc)
+}
+
+func clampCycle(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > 4 {
+		return 4
+	}
+	return n
+}
+
+// daySamples builds one entry per complete local day in the window.
+func (e *Engine) daySamples(intervals []store.Interval, now time.Time) []daySample {
 	today := midnight(now, e.loc)
 	first := midnight(now.Add(-ModelWindow), e.loc)
-
-	// Only model days after the first observed interval. Days before the
-	// person was tracked have no data and must not look like full days away.
 	if len(intervals) == 0 {
 		return nil
 	}
-	dataStart := intervals[0].Start.In(e.loc)
-	first = midnight(dataStart, e.loc).AddDate(0, 0, 1)
-
+	dataStart := midnight(intervals[0].Start.In(e.loc), e.loc).AddDate(0, 0, 1)
+	if dataStart.After(first) {
+		first = dataStart
+	}
 	var out []daySample
 	for d := first; d.Before(today); d = d.AddDate(0, 0, 1) {
 		home := make([]bool, DayMinutes)
@@ -232,41 +318,43 @@ func (e *Engine) samples(intervals []store.Interval, now time.Time) []daySample 
 		weight := math.Pow(0.5, ageWeeks/HalfLifeWeeks)
 		out = append(out, daySample{Date: d, Weekday: int(d.Weekday()), Home: home, Weight: weight})
 	}
-
-	// Keep only the most recent N occurrences of each weekday.
-	byWeekday := make(map[int][]daySample)
-	for _, s := range out {
-		byWeekday[s.Weekday] = append(byWeekday[s.Weekday], s)
-	}
-	var kept []daySample
-	for _, list := range byWeekday {
-		if len(list) > MaxSamplesPerWeekday {
-			list = list[len(list)-MaxSamplesPerWeekday:]
-		}
-		kept = append(kept, list...)
-	}
-	sort.Slice(kept, func(i, j int) bool { return kept[i].Date.Before(kept[j].Date) })
-	return kept
+	return out
 }
 
-func (e *Engine) buildTypes(days [7]DayModel, episodes []presence.Episode, now time.Time) ([]DayType, [7]int) {
-	var weekdayType [7]int
-	// Agglomerative clustering over weekday curves.
+func (e *Engine) groupSamples(days []daySample, anchor time.Time, cycle int) map[int][]daySample {
+	grouped := make(map[int][]daySample)
+	for _, d := range days {
+		k := keyFor(anchor, d.Date, cycle, e.loc)
+		grouped[k] = append(grouped[k], d)
+	}
+	for k, list := range grouped {
+		if len(list) > MaxSamplesPerKey {
+			grouped[k] = list[len(list)-MaxSamplesPerKey:]
+		}
+	}
+	return grouped
+}
+
+func (e *Engine) buildTypes(days []DayModel, episodes []presence.Episode, now time.Time, anchor time.Time, cycle int) ([]DayType, []int) {
+	keyType := make([]int, len(days))
+	for i := range keyType {
+		keyType[i] = -1
+	}
 	type cluster struct {
-		days    []int
+		keys    []int
 		samples int
 	}
 	var clusters []cluster
-	for w := 0; w < 7; w++ {
-		if days[w].Samples > 0 {
-			clusters = append(clusters, cluster{days: []int{w}, samples: days[w].Samples})
+	for k := 0; k < len(days); k++ {
+		if days[k].Samples > 0 {
+			clusters = append(clusters, cluster{keys: []int{k}, samples: days[k].Samples})
 		}
 	}
 	for len(clusters) > 1 {
 		bestI, bestJ, bestD := -1, -1, math.MaxFloat64
 		for i := 0; i < len(clusters); i++ {
 			for j := i + 1; j < len(clusters); j++ {
-				d := curveDistance(clusterCurve(clusters[i].days, days), clusterCurve(clusters[j].days, days))
+				d := curveDistance(clusterCurve(clusters[i].keys, days), clusterCurve(clusters[j].keys, days))
 				if d < bestD {
 					bestI, bestJ, bestD = i, j, d
 				}
@@ -277,83 +365,39 @@ func (e *Engine) buildTypes(days [7]DayModel, episodes []presence.Episode, now t
 		if bestD > 0.17 {
 			break
 		}
-		clusters[bestI].days = append(clusters[bestI].days, clusters[bestJ].days...)
+		clusters[bestI].keys = append(clusters[bestI].keys, clusters[bestJ].keys...)
 		clusters[bestI].samples += clusters[bestJ].samples
 		clusters = append(clusters[:bestJ], clusters[bestJ+1:]...)
 	}
 
-	// Orient types by how much of the day is spent away.
 	type scored struct {
-		days  []int
+		keys  []int
 		curve [Bins]float64
 		away  float64
 	}
 	var list []scored
 	for _, c := range clusters {
-		curve := clusterCurve(c.days, days)
-		list = append(list, scored{days: c.days, curve: curve, away: awayFraction(curve)})
+		curve := clusterCurve(c.keys, days)
+		list = append(list, scored{keys: c.keys, curve: curve, away: awayFraction(curve)})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].away > list[j].away })
 
 	types := make([]DayType, 0, len(list))
 	for idx, sc := range list {
 		dt := DayType{
-			Name:     fmt.Sprintf("%s (%s)", typeName(sc.away), weekdaysLabel(sc.days)),
-			Weekdays: sc.days,
+			Name:     fmt.Sprintf("%s (%s)", typeName(sc.away), keyLabel(sc.keys, cycle)),
+			Keys:     sc.keys,
 			Curve:    sc.curve,
 			AwayFrac: sc.away,
 		}
-		dt.Blocks = e.blocks(sc.curve, sc.days, episodes, now)
-		for _, w := range sc.days {
-			dt.Samples += days[w].Samples
-			weekdayType[w] = idx
+		dt.Blocks = e.blocks(sc.curve, sc.keys, episodes, now, anchor, cycle)
+		for _, k := range sc.keys {
+			dt.Samples += days[k].Samples
+			keyType[k] = idx
 		}
 		types = append(types, dt)
 	}
-	return types, weekdayType
-}
-
-func weekdaysLabel(days []int) string {
-	ordered := make([]int, 0, len(days))
-	for _, d := range []int{1, 2, 3, 4, 5, 6, 0} {
-		for _, have := range days {
-			if have == d {
-				ordered = append(ordered, d)
-			}
-		}
-	}
-	if len(ordered) == 0 {
-		return ""
-	}
-	// Collapse consecutive runs: Mon, Tue, Wed, Thu -> Mon-Thu.
-	var parts []string
-	for i := 0; i < len(ordered); {
-		j := i
-		for j+1 < len(ordered) && isNextWeekday(ordered[j], ordered[j+1]) {
-			j++
-		}
-		if j-i >= 2 {
-			parts = append(parts, weekdayNames[ordered[i]]+"-"+weekdayNames[ordered[j]])
-		} else {
-			for k := i; k <= j; k++ {
-				parts = append(parts, weekdayNames[ordered[k]])
-			}
-		}
-		i = j + 1
-	}
-	out := parts[0]
-	for _, p := range parts[1:] {
-		out += ", " + p
-	}
-	return out
-}
-
-func isNextWeekday(a, b int) bool {
-	// Order used by weekdaysLabel: Mon..Sat, Sun is last.
-	if a == 6 && b == 0 {
-		return true
-	}
-	return b == a+1
+	return types, keyType
 }
 
 func typeName(awayFrac float64) string {
@@ -367,19 +411,19 @@ func typeName(awayFrac float64) string {
 	}
 }
 
-func clusterCurve(days []int, models [7]DayModel) [Bins]float64 {
+func clusterCurve(keys []int, models []DayModel) [Bins]float64 {
 	var out [Bins]float64
 	total := 0.0
-	for _, w := range days {
-		total += float64(models[w].Samples)
+	for _, k := range keys {
+		total += float64(models[k].Samples)
 	}
 	if total == 0 {
 		return out
 	}
-	for _, w := range days {
-		wt := float64(models[w].Samples) / total
+	for _, k := range keys {
+		wt := float64(models[k].Samples) / total
 		for i := range out {
-			out[i] += models[w].Curve[i] * wt
+			out[i] += models[k].Curve[i] * wt
 		}
 	}
 	return out
@@ -394,7 +438,7 @@ func curveDistance(a, b [Bins]float64) float64 {
 	return math.Sqrt(sum / Bins)
 }
 
-func (e *Engine) blocks(curve [Bins]float64, weekdays []int, episodes []presence.Episode, now time.Time) []Block {
+func (e *Engine) blocks(curve [Bins]float64, keys []int, episodes []presence.Episode, now time.Time, anchor time.Time, cycle int) []Block {
 	// Away when P(home) < 0.40, back home when > 0.60. The scan starts at
 	// 04:00, when nearly everyone is home, so a block never wraps midnight and
 	// cannot be found twice.
@@ -436,8 +480,8 @@ func (e *Engine) blocks(curve [Bins]float64, weekdays []int, episodes []presence
 	}
 
 	inSet := map[int]bool{}
-	for _, w := range weekdays {
-		inSet[w] = true
+	for _, k := range keys {
+		inSet[k] = true
 	}
 
 	// Assign episodes to the closest block.
@@ -449,7 +493,7 @@ func (e *Engine) blocks(curve [Bins]float64, weekdays []int, episodes []presence
 			continue
 		}
 		leaveDay := midnight(ep.Leave.In(e.loc), e.loc)
-		if !inSet[int(leaveDay.Weekday())] {
+		if !inSet[keyFor(anchor, leaveDay, cycle, e.loc)] {
 			continue
 		}
 		leaveMin := ep.Leave.In(e.loc).Sub(leaveDay).Minutes()
@@ -539,18 +583,22 @@ func midnight(t time.Time, loc *time.Location) time.Time {
 	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
 }
 
+func mondayOf(t time.Time, loc *time.Location) time.Time {
+	d := midnight(t, loc)
+	offset := (int(d.Weekday()) + 6) % 7
+	return d.AddDate(0, 0, -offset)
+}
+
 func clipIntervals(ivs []store.Interval, from, to time.Time) []store.Interval {
 	out := make([]store.Interval, 0, len(ivs))
 	for _, iv := range ivs {
 		if iv.Start.Before(from) {
 			iv.Start = from
 		}
-		if iv.End.IsZero() || iv.End.After(to) {
-			if iv.End.IsZero() {
-				iv.End = time.Time{}
-			} else {
-				iv.End = to
-			}
+		if iv.End.IsZero() {
+			iv.End = time.Time{}
+		} else if iv.End.After(to) {
+			iv.End = to
 		}
 		out = append(out, iv)
 	}
@@ -563,6 +611,213 @@ func circularDistance(a, b float64) float64 {
 		d = DayMinutes - d
 	}
 	return d
+}
+
+// ---- cycle keys and labels ----
+
+func keyFor(anchor, date time.Time, cycle int, loc *time.Location) int {
+	if cycle < 1 {
+		cycle = 1
+	}
+	d := date.In(loc)
+	days := civilDays(d) - civilDays(anchor.In(loc))
+	weeks := floorDiv(days, 7)
+	p := weeks % cycle
+	if p < 0 {
+		p += cycle
+	}
+	return p*7 + int(d.Weekday())
+}
+
+func civilDays(t time.Time) int {
+	return int(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
+func floorDiv(a, b int) int {
+	q := a / b
+	if a%b != 0 && (a < 0) != (b < 0) {
+		q--
+	}
+	return q
+}
+
+func parityPrefix(p, cycle int) string {
+	if cycle <= 1 {
+		return ""
+	}
+	if cycle == 2 {
+		return string(rune('A'+p)) + " "
+	}
+	return fmt.Sprintf("W%d ", p+1)
+}
+
+// KeyDisplay formats a cycle key for the UI and API.
+func KeyDisplay(key, cycle int) string {
+	return parityPrefix(key/7, cycle) + weekdayNames[key%7]
+}
+
+// KeyForDate returns the cycle key for a date in this model.
+func KeyForDate(m *PersonModel, date time.Time, loc *time.Location) int {
+	if m == nil {
+		return -1
+	}
+	return keyFor(m.CycleAnchor, date, m.CycleWeeks, loc)
+}
+
+func keyLabel(keys []int, cycle int) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	inSet := map[int]bool{}
+	for _, k := range keys {
+		inSet[k] = true
+	}
+	var parts []string
+	for p := 0; p < cycle; p++ {
+		for i := 0; i < len(weekdayOrder); {
+			if !inSet[p*7+weekdayOrder[i]] {
+				i++
+				continue
+			}
+			j := i
+			for j+1 < len(weekdayOrder) && inSet[p*7+weekdayOrder[j+1]] {
+				j++
+			}
+			label := parityPrefix(p, cycle) + weekdayNames[weekdayOrder[i]]
+			if j > i {
+				label += "-" + weekdayNames[weekdayOrder[j]]
+			}
+			parts = append(parts, label)
+			i = j + 1
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ---- cycle detection ----
+
+// detectCycle chooses the smallest cycle length that predicts held-out days
+// better than a plain weekly model. Cross-validation is what separates a real
+// rotation from a single unusual day: a one-off event cannot explain the
+// held-out occurrences of the same cycle key, so it never raises the score.
+// The phase is irrelevant: any anchor gives the same grouping up to a label
+// permutation.
+func detectCycle(days []daySample, anchor time.Time, loc *time.Location) (int, string) {
+	if len(days) < 28 {
+		return 1, "low"
+	}
+	base := cycleCVError(days, anchor, 1, loc)
+	if base < 1e-6 {
+		// Days are essentially identical within each weekday. There is no
+		// remaining variation for a longer cycle to explain.
+		return 1, "low"
+	}
+	bestN, bestImp := 1, 0.0
+	for n := 2; n <= 4; n++ {
+		if len(days) < 3*7*n {
+			continue
+		}
+		err := cycleCVError(days, anchor, n, loc)
+		imp := 1 - err/base
+		if imp > bestImp+0.05 {
+			bestN, bestImp = n, imp
+		}
+	}
+	if bestN == 1 || bestImp < 0.30 {
+		return 1, "low"
+	}
+	confidence := "medium"
+	if len(days) >= 4*7*bestN && bestImp >= 0.55 {
+		confidence = "high"
+	}
+	return bestN, confidence
+}
+
+// cycleCVError measures how well cycle keys predict days they were not fitted
+// on. Occurrences of each key are split by alternating date order, and the mean
+// feature vector of one half predicts the other half. A genuine rotation keeps
+// the error low; an accidental grouping does not survive the split.
+func cycleCVError(days []daySample, anchor time.Time, cycle int, loc *time.Location) float64 {
+	groups := make(map[int][]int)
+	for i, d := range days {
+		k := keyFor(anchor, d.Date, cycle, loc)
+		groups[k] = append(groups[k], i)
+	}
+	var sum float64
+	var count int
+	for _, idxs := range groups {
+		if len(idxs) < 2 {
+			continue
+		}
+		sort.Slice(idxs, func(a, b int) bool { return days[idxs[a]].Date.Before(days[idxs[b]].Date) })
+		for parity := 0; parity < 2; parity++ {
+			var mean [4]float64
+			fitted := 0
+			for j, i := range idxs {
+				if j%2 != parity {
+					continue
+				}
+				f := dayFeature(days[i].Home)
+				for c := range mean {
+					mean[c] += f[c]
+				}
+				fitted++
+			}
+			if fitted == 0 {
+				continue
+			}
+			for c := range mean {
+				mean[c] /= float64(fitted)
+			}
+			for j, i := range idxs {
+				if j%2 == parity {
+					continue
+				}
+				f := dayFeature(days[i].Home)
+				var sq float64
+				for c := range mean {
+					d := f[c] - mean[c]
+					sq += d * d
+				}
+				sum += sq / float64(len(mean))
+				count++
+			}
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return sum / float64(count)
+}
+
+// dayFeature summarizes one day for cycle detection.
+func dayFeature(home []bool) [4]float64 {
+	var awayAll, awayDay int
+	first, last := -1, -1
+	for i, h := range home {
+		if h {
+			continue
+		}
+		awayAll++
+		if i >= 360 && i < 1200 {
+			awayDay++
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+	}
+	firstLeave, lastReturn := 1.0, 1.0
+	if first >= 0 {
+		firstLeave = float64(first) / DayMinutes
+		lastReturn = float64(last+1) / DayMinutes
+	}
+	return [4]float64{
+		float64(awayDay) / 840,
+		float64(awayAll) / DayMinutes,
+		firstLeave,
+		lastReturn,
+	}
 }
 
 // ---- weighted statistics ----

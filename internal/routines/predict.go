@@ -69,7 +69,7 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 			res.Note = "not enough history to predict a return"
 		}
 	}
-	if dt := e.typeFor(model, now.Weekday()); dt != nil {
+	if dt := e.typeFor(model, now); dt != nil {
 		res.DayType = dt.Name
 	}
 	if model.TotalDays > 0 {
@@ -78,8 +78,15 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 	return res, nil
 }
 
-func (e *Engine) typeFor(model *PersonModel, weekday time.Weekday) *DayType {
-	idx := model.WeekdayType[int(weekday)]
+func (e *Engine) typeFor(model *PersonModel, day time.Time) *DayType {
+	if model == nil || model.Keys <= 0 {
+		return nil
+	}
+	k := keyFor(model.CycleAnchor, day, model.CycleWeeks, e.loc)
+	if k < 0 || k >= len(model.KeyType) {
+		return nil
+	}
+	idx := model.KeyType[k]
 	if idx < 0 || idx >= len(model.Types) {
 		return nil
 	}
@@ -88,11 +95,12 @@ func (e *Engine) typeFor(model *PersonModel, weekday time.Weekday) *DayType {
 
 func (e *Engine) returnEstimate(model *PersonModel, leave, now time.Time) *Estimate {
 	leaveDay := midnight(leave.In(e.loc), e.loc)
-	dt := e.typeFor(model, leaveDay.Weekday())
+	dt := e.typeFor(model, leaveDay)
 	if dt == nil || len(dt.Blocks) == 0 {
 		return nil
 	}
 	leaveMin := leave.In(e.loc).Sub(leaveDay).Minutes()
+	key := keyFor(model.CycleAnchor, leaveDay, model.CycleWeeks, e.loc)
 
 	block := closestBlock(dt.Blocks, leaveMin, 150)
 	var dep, ret []Event
@@ -106,9 +114,9 @@ func (e *Engine) returnEstimate(model *PersonModel, leave, now time.Time) *Estim
 		return nil
 	}
 
-	// Prefer the same weekday when there is enough of it. A Friday that ends an
-	// hour early should not be diluted by the rest of the week.
-	if d, r := filterByWeekday(dep, ret, leaveDay.Weekday()); len(r) >= 3 {
+	// Prefer the same cycle key when there is enough of it. A Friday that ends
+	// an hour early should not be diluted by the rest of the week.
+	if d, r := filterByKey(dep, ret, key, model, e.loc); len(r) >= 3 {
 		dep, ret = d, r
 	}
 	medDep := weightedMedian(dep)
@@ -195,18 +203,19 @@ func confidence(support int, mad float64) string {
 }
 
 func (e *Engine) nextLeave(model *PersonModel, now time.Time) *Estimate {
-	for d := 0; d <= 1; d++ {
+	for d := 0; d < 7*model.CycleWeeks; d++ {
 		day := midnight(now.In(e.loc).AddDate(0, 0, d), e.loc)
-		dt := e.typeFor(model, day.Weekday())
+		dt := e.typeFor(model, day)
 		if dt == nil {
 			continue
 		}
+		key := keyFor(model.CycleAnchor, day, model.CycleWeeks, e.loc)
 		var best *Estimate
 		for i := range dt.Blocks {
 			b := &dt.Blocks[i]
 			dep := b.Departures
-			if wdDep := filterWeekday(dep, day.Weekday()); len(wdDep) >= 3 {
-				dep = wdDep
+			if kd := filterEventsByKey(dep, key, model, e.loc); len(kd) >= 3 {
+				dep = kd
 			}
 			med := weightedMedian(dep)
 			if math.IsNaN(med) {
@@ -256,12 +265,12 @@ func (e *Engine) homeProb(model *PersonModel, now time.Time, horizon time.Durati
 	var out []ProbPoint
 	for t := now; t.Before(now.Add(horizon)); t = t.Add(step) {
 		local := t.In(e.loc)
-		wd := int(local.Weekday())
-		curve := model.Days[wd].Curve
-		if model.Days[wd].Samples == 0 {
-			if dt := e.typeFor(model, local.Weekday()); dt != nil {
-				curve = dt.Curve
-			}
+		key := keyFor(model.CycleAnchor, local, model.CycleWeeks, e.loc)
+		var curve [Bins]float64
+		if key >= 0 && key < len(model.Days) && model.Days[key].Samples > 0 {
+			curve = model.Days[key].Curve
+		} else if dt := e.typeFor(model, local); dt != nil {
+			curve = dt.Curve
 		}
 		bin := (local.Hour()*60 + local.Minute()) / BinMinutes
 		if bin >= Bins {
@@ -329,28 +338,28 @@ func allEvents(dt *DayType) (dep, ret []Event) {
 	return dep, ret
 }
 
-func filterWeekday(events []Event, wd time.Weekday) []Event {
-	out := make([]Event, 0, len(events))
-	for _, e := range events {
-		if e.Date.Weekday() == wd {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-func filterByWeekday(dep, ret []Event, wd time.Weekday) ([]Event, []Event) {
+func filterByKey(dep, ret []Event, key int, model *PersonModel, loc *time.Location) ([]Event, []Event) {
 	var d, r []Event
 	for i := range dep {
 		if i >= len(ret) {
 			break
 		}
-		if dep[i].Date.Weekday() == wd {
+		if keyFor(model.CycleAnchor, dep[i].Date, model.CycleWeeks, loc) == key {
 			d = append(d, dep[i])
 			r = append(r, ret[i])
 		}
 	}
 	return d, r
+}
+
+func filterEventsByKey(events []Event, key int, model *PersonModel, loc *time.Location) []Event {
+	var out []Event
+	for _, e := range events {
+		if keyFor(model.CycleAnchor, e.Date, model.CycleWeeks, loc) == key {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func filterByDeparture(dep, ret []Event, target, tol float64) ([]Event, []Event) {

@@ -9,20 +9,32 @@ import (
 	"home-presence/internal/routines"
 )
 
-// heatmap renders a Monday-first 7x24 presence heatmap as inline SVG.
+// heatmap renders the cycle presence heatmap as inline SVG. For a two-week
+// cycle it has fourteen rows: Week A Monday through Week B Sunday.
 func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) template.HTML {
-	const (
-		left   = 40
-		top    = 18
-		cellW  = 13
-		cellH  = 16
-		cols   = 48 // 30 minute cells
-		width  = left + cols*cellW + 8
-		height = top + 7*cellH + 6
-	)
+	cycle := m.CycleWeeks
+	if cycle < 1 {
+		cycle = 1
+	}
 	order := []int{1, 2, 3, 4, 5, 6, 0}
+	var keys []int
+	for p := 0; p < cycle; p++ {
+		for _, wd := range order {
+			keys = append(keys, p*7+wd)
+		}
+	}
+
+	const (
+		left  = 52
+		top   = 18
+		cellW = 13
+		cellH = 16
+		cols  = 48 // 30 minute cells
+	)
+	width := left + cols*cellW + 8
+	height := top + len(keys)*cellH + 6
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="heatmap" viewBox="0 0 %d %d" role="img" aria-label="Weekly presence heatmap">`, width, height)
+	fmt.Fprintf(&b, `<svg class="heatmap" viewBox="0 0 %d %d" role="img" aria-label="Presence heatmap">`, width, height)
 
 	// Hour labels.
 	for h := 0; h <= 24; h += 3 {
@@ -33,11 +45,15 @@ func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) t
 		fmt.Fprintf(&b, `<text class="hm-axis" x="%d" y="%d">%02d</text>`, x, 11, h)
 	}
 
-	for row, wd := range order {
+	for row, key := range keys {
 		y := top + row*cellH
-		fmt.Fprintf(&b, `<text class="hm-day" x="0" y="%d">%s</text>`, y+11, weekdayShort(wd))
-		curve := s.weekdayCurve(m, wd)
-		samples := m.Days[wd].Samples
+		label := routines.KeyDisplay(key, cycle)
+		fmt.Fprintf(&b, `<text class="hm-day" x="0" y="%d">%s</text>`, y+11, label)
+		curve := s.keyCurve(m, key)
+		samples := 0
+		if key >= 0 && key < len(m.Days) {
+			samples = m.Days[key].Samples
+		}
 		for col := 0; col < cols; col++ {
 			var p float64
 			for k := 0; k < 6; k++ {
@@ -51,14 +67,14 @@ func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) t
 			}
 			fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d" rx="2" fill="%s" fill-opacity="%.2f"><title>%s %02d:%02d, %s home</title></rect>`,
 				cls, x, y, cellW-1, cellH-2, color, 0.06+0.9*p,
-				weekdayShort(wd), col/2, (col%2)*30, pct(p))
+				label, col/2, (col%2)*30, pct(p))
 		}
 	}
 
-	// Now marker on today's row.
-	today := int(now.In(s.loc).Weekday())
-	for row, wd := range order {
-		if wd != today {
+	// Now marker on today's cycle row.
+	nowKey := routines.KeyForDate(m, now, s.loc)
+	for row, key := range keys {
+		if key != nowKey {
 			continue
 		}
 		minutes := now.In(s.loc).Hour()*60 + now.In(s.loc).Minute()
@@ -70,12 +86,14 @@ func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) t
 	return template.HTML(b.String())
 }
 
-func (s *Server) weekdayCurve(m *routines.PersonModel, wd int) [routines.Bins]float64 {
-	if m.Days[wd].Samples > 0 {
-		return m.Days[wd].Curve
+func (s *Server) keyCurve(m *routines.PersonModel, key int) [routines.Bins]float64 {
+	if key >= 0 && key < len(m.Days) && m.Days[key].Samples > 0 {
+		return m.Days[key].Curve
 	}
-	if idx := m.WeekdayType[wd]; idx >= 0 && idx < len(m.Types) {
-		return m.Types[idx].Curve
+	if key >= 0 && key < len(m.KeyType) {
+		if idx := m.KeyType[key]; idx >= 0 && idx < len(m.Types) {
+			return m.Types[idx].Curve
+		}
 	}
 	var flat [routines.Bins]float64
 	for i := range flat {

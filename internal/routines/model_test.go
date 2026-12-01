@@ -115,7 +115,7 @@ func TestModelIgnoresDaysOffAndLateDays(t *testing.T) {
 	// Saturday is its own type.
 	var satFound bool
 	for _, dt := range m.Types {
-		if len(dt.Weekdays) == 1 && dt.Weekdays[0] == int(time.Saturday) {
+		if len(dt.Keys) == 1 && dt.Keys[0]%7 == int(time.Saturday) {
 			satFound = true
 		}
 	}

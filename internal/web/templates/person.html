@@ -9,6 +9,7 @@
     </h1>
     <p class="muted">
       {{if .Person.DayType}}{{.Person.DayType}}{{else}}No day type yet{{end}}
+      {{if gt .Person.CycleWeeks 1}} · {{.Person.CycleLabel}}{{end}}
       {{if .Person.Learning}} · still learning ({{.Person.Samples}} days){{end}}
     </p>
   </div>
@@ -79,8 +80,9 @@
   </section>
 
   <section class="card">
-    <h2>Weekly rhythm</h2>
+    <h2>{{if gt .Person.CycleWeeks 1}}{{.Person.CycleWeeks}}-week rhythm{{else}}Weekly rhythm{{end}}</h2>
     {{if .Person.Samples}}
+    {{if .Person.CycleLabel}}<p class="muted small">{{.Person.CycleLabel}}{{if .Person.CycleAnchor}} · anchored {{.Person.CycleAnchor}}{{end}}</p>{{end}}
     <p class="muted small">Share of weeks spent home at each half hour. Solid means home, pale means away.</p>
     {{.Person.Heatmap}}
     <div class="legend"><span class="legend-away">away</span><span class="legend-bar" style="--c:{{.Person.Color}}"></span><span class="legend-home">home</span></div>

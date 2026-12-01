@@ -61,6 +61,12 @@ func New(st *store.Store, engine *routines.Engine, col *collector.Collector, cfg
 			"add":       func(a, b int) int { return a + b },
 			"humanKind": humanKind,
 			"short":     shortText,
+			"dateinput": func(t time.Time) string {
+				if t.IsZero() {
+					return ""
+				}
+				return t.In(s.loc).Format("2006-01-02")
+			},
 		}
 		t, err := template.New("layout").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/"+page)
 		if err != nil {
@@ -94,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /devices/{mac}", s.withToken(s.handleAssignDevice))
 	mux.HandleFunc("POST /people", s.withToken(s.handleCreatePerson))
 	mux.HandleFunc("POST /people/{id}/delete", s.withToken(s.handleDeletePerson))
+	mux.HandleFunc("POST /people/{id}/cycle", s.withToken(s.handleUpdatePersonCycle))
 
 	mux.HandleFunc("GET /api/state", s.handleAPIState)
 	mux.HandleFunc("GET /api/notifications", s.handleAPINotifications)

@@ -51,6 +51,13 @@ type apiPerson struct {
 	Learning  bool         `json:"learning"`
 	Note      string       `json:"note,omitempty"`
 	Devices   []apiDevice  `json:"devices,omitempty"`
+
+	CycleMode           string `json:"cycle_mode,omitempty"`
+	CycleWeeks          int    `json:"cycle_weeks,omitempty"`
+	CycleAnchor         string `json:"cycle_anchor,omitempty"`
+	EffectiveCycleWeeks int    `json:"effective_cycle_weeks,omitempty"`
+	DetectedCycleWeeks  int    `json:"detected_cycle_weeks,omitempty"`
+	DetectedConfidence  string `json:"detected_confidence,omitempty"`
 }
 
 type apiRouterStatus struct {
@@ -96,7 +103,11 @@ func (s *Server) handleAPIState(w http.ResponseWriter, r *http.Request) {
 		out.NotificationsUnread = n
 	}
 	for _, p := range people {
-		ap := apiPerson{ID: p.ID, Name: p.Name, Slug: p.Slug, Color: p.Color}
+		ap := apiPerson{ID: p.ID, Name: p.Name, Slug: p.Slug, Color: p.Color,
+			CycleMode: p.CycleMode, CycleWeeks: p.CycleWeeks}
+		if !p.CycleAnchor.IsZero() {
+			ap.CycleAnchor = p.CycleAnchor.In(s.loc).Format("2006-01-02")
+		}
 		res, err := s.engine.Predict(p.ID, time.Now())
 		if err == nil && res != nil {
 			ap.State = res.State
@@ -109,6 +120,11 @@ func (s *Server) handleAPIState(w http.ResponseWriter, r *http.Request) {
 			}
 			ap.Return = s.apiEst(res.Return)
 			ap.NextLeave = s.apiEst(res.NextLeave)
+		}
+		if m, err := s.engine.Model(p.ID); err == nil && m != nil {
+			ap.EffectiveCycleWeeks = m.CycleWeeks
+			ap.DetectedCycleWeeks = m.DetectedWeeks
+			ap.DetectedConfidence = m.DetectedConfidence
 		}
 		for _, d := range devices {
 			if d.PersonID != nil && *d.PersonID == p.ID {
@@ -162,16 +178,23 @@ func (s *Server) apiDev(d store.Device, owners map[int64]string) apiDevice {
 }
 
 type apiRoutineModel struct {
-	PersonID    int64        `json:"person_id"`
-	Learning    bool         `json:"learning"`
-	TotalDays   int          `json:"total_days"`
-	Weekdays    []apiWeekday `json:"weekdays"`
-	DayTypes    []apiDayType `json:"day_types"`
-	GeneratedAt string       `json:"generated_at"`
+	PersonID           int64        `json:"person_id"`
+	Learning           bool         `json:"learning"`
+	TotalDays          int          `json:"total_days"`
+	CycleWeeks         int          `json:"cycle_weeks"`
+	CycleMode          string       `json:"cycle_mode"`
+	CycleAnchor        string       `json:"cycle_anchor,omitempty"`
+	DetectedWeeks      int          `json:"detected_weeks"`
+	DetectedConfidence string       `json:"detected_confidence"`
+	Weekdays           []apiWeekday `json:"weekdays"`
+	DayTypes           []apiDayType `json:"day_types"`
+	GeneratedAt        string       `json:"generated_at"`
 }
 
 type apiWeekday struct {
 	Weekday  int     `json:"weekday"`
+	Key      int     `json:"key"`
+	Week     int     `json:"week"`
 	Name     string  `json:"name"`
 	Samples  int     `json:"samples"`
 	AwayFrac float64 `json:"away_fraction_06_20"`
@@ -205,19 +228,26 @@ func (s *Server) handleAPIRoutines(w http.ResponseWriter, r *http.Request) {
 	}
 	out := apiRoutineModel{
 		PersonID: id, Learning: m.Learning, TotalDays: m.TotalDays,
+		CycleWeeks: m.CycleWeeks, CycleMode: m.CycleMode,
+		DetectedWeeks: m.DetectedWeeks, DetectedConfidence: m.DetectedConfidence,
 		GeneratedAt: m.GeneratedAt.In(s.loc).Format(time.RFC3339),
 		Weekdays:    []apiWeekday{}, DayTypes: []apiDayType{},
 	}
-	for wd := 0; wd < 7; wd++ {
+	if !m.CycleAnchor.IsZero() {
+		out.CycleAnchor = m.CycleAnchor.In(s.loc).Format("2006-01-02")
+	}
+	for k := 0; k < m.Keys; k++ {
 		out.Weekdays = append(out.Weekdays, apiWeekday{
-			Weekday: wd, Name: weekdayShort(wd), Samples: m.Days[wd].Samples,
-			AwayFrac: m.Days[wd].AwayFrac,
+			Weekday: k % 7, Key: k, Week: k / 7,
+			Name:     routines.KeyDisplay(k, m.CycleWeeks),
+			Samples:  m.Days[k].Samples,
+			AwayFrac: m.Days[k].AwayFrac,
 		})
 	}
 	for _, dt := range m.Types {
 		at := apiDayType{Name: dt.Name, Samples: dt.Samples, Weekdays: []string{}, Blocks: []apiBlock{}}
-		for _, w := range dt.Weekdays {
-			at.Weekdays = append(at.Weekdays, weekdayShort(w))
+		for _, k := range dt.Keys {
+			at.Weekdays = append(at.Weekdays, routines.KeyDisplay(k, m.CycleWeeks))
 		}
 		for _, b := range dt.Blocks {
 			at.Blocks = append(at.Blocks, apiBlock{

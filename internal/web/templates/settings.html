@@ -12,11 +12,35 @@
     {{if .People}}
     <ul class="people-list">
       {{range .People}}
-      <li>
-        <span class="avatar small" style="--c:{{.Color}}">{{initial .Name}}</span>
-        <span>{{.Name}}</span>
-        <form method="post" action="/people/{{.ID}}/delete" onsubmit="return confirm('Remove this person? Devices are unassigned, history is kept.')">
-          <button class="btn ghost small" type="submit">Remove</button>
+      <li class="person-settings">
+        <div class="person-line">
+          <span class="avatar small" style="--c:{{.Color}}">{{initial .Name}}</span>
+          <span>{{.Name}}</span>
+          <form method="post" action="/people/{{.ID}}/delete" onsubmit="return confirm('Remove this person? Devices are unassigned, history is kept.')">
+            <button class="btn ghost small" type="submit">Remove</button>
+          </form>
+        </div>
+        <form class="cycle-form" method="post" action="/people/{{.ID}}/cycle">
+          <label>Routine cycle
+            <select name="cycle_mode">
+              <option value="auto" {{if eq .CycleMode "auto"}}selected{{end}}>Auto-detect</option>
+              <option value="off" {{if eq .CycleMode "off"}}selected{{end}}>Weekly only</option>
+              <option value="manual" {{if eq .CycleMode "manual"}}selected{{end}}>Manual</option>
+            </select>
+          </label>
+          <label>Weeks
+            <input type="number" name="cycle_weeks" min="1" max="4" value="{{.CycleWeeks}}">
+          </label>
+          <label>Anchor
+            <input type="date" name="cycle_anchor" value="{{dateinput .CycleAnchor}}">
+          </label>
+          <button class="btn ghost small" type="submit">Save cycle</button>
+          <span class="muted small">
+            {{if eq .DetectedConfidence "manual"}}manual {{.CycleWeeks}}-week override
+            {{else if eq .DetectedConfidence "off"}}cycle detection off
+            {{else if .DetectedConfidence}}detected {{.DetectedCycleWeeks}} week{{if ne .DetectedCycleWeeks 1}}s{{end}} ({{.DetectedConfidence}})
+            {{else}}not detected yet{{end}}
+          </span>
         </form>
       </li>
       {{end}}
@@ -54,7 +78,8 @@
     <li>The collector polls the router every poll interval and records only state changes, not samples.</li>
     <li>A device counts as home while its station record exists and reports online. Departures need the grace period, so a brief Wi-Fi hiccup is ignored.</li>
     <li>A person is home when any of their presence devices is online.</li>
-    <li>The routine model smooths presence per weekday, clusters similar weekdays, and estimates departure and return times with a weighted median. Days off add no departure, and a single late day is discarded.</li>
+    <li>The routine model smooths presence per weekday, clusters similar days, and estimates departure and return times with a weighted median. Days off add no departure, and a single late day is discarded.</li>
+    <li>A repeating multi-week rotation (for example alternating working and free weekends) is detected from how well held-out days match their cycle. The cycle length is learned automatically; set it manually if the auto-detection picks the wrong rhythm. Off forces a plain weekly model.</li>
     <li>When someone leaves, the predicted return is stored. When they come back, the prediction is scored and shown on their page.</li>
   </ol>
 </section>

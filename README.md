@@ -24,11 +24,21 @@ A person is home when their phone is online. Only phones count toward presence.
 Laptops, TVs, tablets, and other devices can be assigned for display, but they
 never change home or away.
 
-**Routines.** Presence is turned into a "probability home" curve per weekday at
-5-minute resolution, weighted toward recent weeks (3-week half-life) and
-smoothed. Weekdays are clustered into day types by curve similarity, so the
-model discovers "workday", "early Friday", and "weekend" from data rather than
+**Routines.** Presence is turned into a "probability home" curve per cycle key
+at 5-minute resolution, weighted toward recent weeks (3-week half-life) and
+smoothed. A key is a weekday plus an optional week position in a repeating
+cycle. Days are clustered into day types by curve similarity, so the model
+discovers "workday", "early Friday", and "weekend" from data rather than
 assuming Monday to Friday.
+
+A rotating schedule longer than a week, such as alternating working and free
+weekends, is detected automatically. The detector asks whether cycle keys
+predict held-out days better than a plain weekly model, so a single unusual day
+does not turn into a fake cycle. Detection needs at least three full cycles and
+is applied only at medium or high confidence. Each person can also be forced to
+a manual cycle of one to four weeks, or set to weekly only. The anchor date
+only controls the Week A/Week B labels; the learned behavior is unchanged by
+phase.
 
 Departure and return estimates come from the observed episodes, using a
 weighted median and MAD. This is what makes the model ignore the shifts you do
@@ -37,8 +47,9 @@ not want it to learn:
 - A day off produces no departure, so it cannot drag the departure estimate.
 - A single late day is one outlier in a median, and is usually excluded from a
   block when it is more than 90 minutes off.
-- Weekday-specific history wins when there are at least 3 samples, so an early
-  Friday is predicted as an early Friday without splitting the whole week.
+- Cycle-key history wins when there are at least 3 samples, so an early Friday
+  is predicted as an early Friday without splitting the whole week, and the
+  working weekend is not diluted by the free weekend.
 - Older weeks decay, so a persistent schedule change takes over gradually
   while a one-off change fades.
 
@@ -174,7 +185,7 @@ Read-only endpoints need no credentials. Mutating endpoints require
 | GET | `/api/notifications/count` | Unread notification count |
 | POST | `/api/notifications/read-all` | Mark all notifications read |
 | POST | `/api/notifications/{id}/read` | Mark one notification read |
-| GET | `/api/people/{id}/routines` | Learned day types, blocks, medians |
+| GET | `/api/people/{id}/routines` | Learned cycle, day types, blocks, medians |
 | GET | `/api/people/{id}/predictions` | Stored predictions and scores |
 | POST | `/api/people` | `{"name":"Alice","color":"#5b8def"}` |
 | POST | `/api/devices/{mac}` | `{"person_id":1,"kind":"phone","presence":true}` |
