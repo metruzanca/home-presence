@@ -39,6 +39,7 @@ type Result struct {
 	NextLeave *Estimate
 	HomeProb  []ProbPoint
 	DayType   string
+	Marker    string
 	Learning  bool
 	Note      string
 }
@@ -50,6 +51,11 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 		return nil, err
 	}
 	res := &Result{PersonID: personID, Learning: model.Learning}
+	marker, marked := model.MarkerFor(now, e.loc)
+	if marked {
+		res.Marker = marker
+		res.DayType = marker
+	}
 
 	intervals, err := e.st.PersonIntervals(personID, now.Add(-90*24*time.Hour), now)
 	if err != nil {
@@ -64,17 +70,27 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 	res.Since = since
 	if home {
 		res.State = "home"
-		res.NextLeave = e.nextLeave(model, now)
+		if marked {
+			res.Note = marker + ", no departure forecast"
+		} else {
+			res.NextLeave = e.nextLeave(model, now)
+		}
 	} else {
 		res.State = "away"
 		res.AwayFor = now.Sub(since)
-		res.Return = e.returnEstimate(model, since, now)
-		if res.Return == nil {
-			res.Note = "not enough history to predict a return"
+		if marked {
+			res.Note = marker + ", no return forecast"
+		} else {
+			res.Return = e.returnEstimate(model, since, now)
+			if res.Return == nil {
+				res.Note = "not enough history to predict a return"
+			}
 		}
 	}
-	if dt := e.typeFor(model, now); dt != nil {
-		res.DayType = dt.Name
+	if !marked {
+		if dt := e.typeFor(model, now); dt != nil {
+			res.DayType = dt.Name
+		}
 	}
 	if model.TotalDays > 0 {
 		res.HomeProb = e.homeProb(model, now, 12*time.Hour)
@@ -99,6 +115,9 @@ func (e *Engine) typeFor(model *PersonModel, day time.Time) *DayType {
 
 func (e *Engine) returnEstimate(model *PersonModel, leave, now time.Time) *Estimate {
 	leaveDay := midnight(leave.In(e.loc), e.loc)
+	if _, ok := model.MarkerFor(leaveDay, e.loc); ok {
+		return nil
+	}
 	dt := e.typeFor(model, leaveDay)
 	if dt == nil || len(dt.Blocks) == 0 {
 		return nil
@@ -212,6 +231,9 @@ func confidence(support int, mad float64) string {
 func (e *Engine) nextLeave(model *PersonModel, now time.Time) *Estimate {
 	for d := 0; d < 7*model.CycleWeeks; d++ {
 		day := midnight(now.In(e.loc).AddDate(0, 0, d), e.loc)
+		if _, ok := model.MarkerFor(day, e.loc); ok {
+			continue
+		}
 		dt := e.typeFor(model, day)
 		if dt == nil {
 			continue
@@ -272,6 +294,10 @@ func (e *Engine) homeProb(model *PersonModel, now time.Time, horizon time.Durati
 	var out []ProbPoint
 	for t := now; t.Before(now.Add(horizon)); t = t.Add(step) {
 		local := t.In(e.loc)
+		if _, ok := model.MarkerFor(local, e.loc); ok {
+			out = append(out, ProbPoint{At: t, P: 0.5})
+			continue
+		}
 		key := keyFor(model.CycleAnchor, local, model.CycleWeeks, e.loc)
 		var curve [Bins]float64
 		if key >= 0 && key < len(model.Days) && model.Days[key].Samples > 0 {

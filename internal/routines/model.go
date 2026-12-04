@@ -113,6 +113,7 @@ type PersonModel struct {
 	Types              []DayType
 	KeyType            []int
 	TotalDays          int
+	Markers            []store.DayMarker
 	Learning           bool
 }
 
@@ -156,9 +157,19 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 	if err != nil {
 		return nil, err
 	}
+	markers, err := e.st.DayMarkers(personID)
+	if err != nil {
+		return nil, err
+	}
 	days := e.daySamples(intervals, now)
+	// One-off markers are exact dates, so they can be removed before cycle
+	// detection. Scheduled markers are matched by cycle key, which is only
+	// known after the cycle length is chosen.
+	days = filterOneOffDays(days, markers, e.loc)
 	if len(days) == 0 {
-		return e.emptyModel(personID, now, person, cycleMode, anchor), nil
+		m := e.emptyModel(personID, now, person, cycleMode, anchor)
+		m.Markers = markers
+		return m, nil
 	}
 	intervals = clipIntervals(intervals, from, now)
 	episodes := presence.Episodes(intervals)
@@ -183,12 +194,20 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 		_ = e.st.SetDetectedCycle(personID, detected, confidence, now)
 	}
 
+	days = filterScheduledDays(days, markers, anchor, effective, e.loc)
+	if len(days) == 0 {
+		m := e.emptyModel(personID, now, person, cycleMode, anchor)
+		m.Markers = markers
+		return m, nil
+	}
+	episodes = filterMarkedEpisodes(episodes, markers, anchor, effective, e.loc)
+
 	keys := 7 * effective
 	m := &PersonModel{
 		PersonID: personID, GeneratedAt: now, CycleWeeks: effective, CycleMode: cycleMode,
 		CycleAnchor: anchor, DetectedWeeks: detected, DetectedConfidence: confidence,
 		Keys: keys, Days: make([]DayModel, keys), KeyType: make([]int, keys),
-		TotalDays: len(days),
+		TotalDays: len(days), Markers: markers,
 	}
 	for k := 0; k < keys; k++ {
 		m.KeyType[k] = -1
@@ -333,6 +352,118 @@ func (e *Engine) groupSamples(days []daySample, anchor time.Time, cycle int) map
 		}
 	}
 	return grouped
+}
+
+// markerForDate resolves a day marker for a local date. One-off markers match
+// the exact date; scheduled markers match every occurrence of the cycle key
+// derived from their date.
+func markerForDate(markers []store.DayMarker, date, anchor time.Time, cycle int, loc *time.Location) (string, bool) {
+	day := date.In(loc).Format("2006-01-02")
+	key := keyFor(anchor, date, cycle, loc)
+	for _, m := range markers {
+		switch m.Kind {
+		case store.DayMarkerOneOff:
+			if m.Day == day {
+				return m.Kind, true
+			}
+		case store.DayMarkerScheduled:
+			d, err := time.ParseInLocation("2006-01-02", m.Day, loc)
+			if err == nil && keyFor(anchor, d, cycle, loc) == key {
+				return m.Kind, true
+			}
+		}
+	}
+	return "", false
+}
+
+// DayMarkerLabel is the user-facing name for a marker kind.
+func DayMarkerLabel(kind string) string {
+	switch kind {
+	case store.DayMarkerScheduled:
+		return "Scheduled day off"
+	case store.DayMarkerOneOff:
+		return "One-off exception"
+	default:
+		return kind
+	}
+}
+
+// MarkerFor reports whether a date is marked and returns its display label.
+func (m *PersonModel) MarkerFor(date time.Time, loc *time.Location) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	kind, ok := markerForDate(m.Markers, date, m.CycleAnchor, m.CycleWeeks, loc)
+	if !ok {
+		return "", false
+	}
+	return DayMarkerLabel(kind), true
+}
+
+func filterOneOffDays(days []daySample, markers []store.DayMarker, loc *time.Location) []daySample {
+	if len(markers) == 0 {
+		return days
+	}
+	excluded := make(map[string]bool)
+	for _, m := range markers {
+		if m.Kind == store.DayMarkerOneOff {
+			excluded[m.Day] = true
+		}
+	}
+	if len(excluded) == 0 {
+		return days
+	}
+	out := days[:0]
+	for _, d := range days {
+		if excluded[d.Date.In(loc).Format("2006-01-02")] {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func filterScheduledDays(days []daySample, markers []store.DayMarker, anchor time.Time, cycle int, loc *time.Location) []daySample {
+	if len(markers) == 0 {
+		return days
+	}
+	excluded := make(map[int]bool)
+	for _, m := range markers {
+		if m.Kind != store.DayMarkerScheduled {
+			continue
+		}
+		d, err := time.ParseInLocation("2006-01-02", m.Day, loc)
+		if err != nil {
+			continue
+		}
+		excluded[keyFor(anchor, d, cycle, loc)] = true
+	}
+	if len(excluded) == 0 {
+		return days
+	}
+	out := days[:0]
+	for _, d := range days {
+		if excluded[keyFor(anchor, d.Date, cycle, loc)] {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func filterMarkedEpisodes(episodes []presence.Episode, markers []store.DayMarker, anchor time.Time, cycle int, loc *time.Location) []presence.Episode {
+	if len(markers) == 0 {
+		return episodes
+	}
+	out := episodes[:0]
+	for _, ep := range episodes {
+		leaveDay := midnight(ep.Leave.In(loc), loc)
+		if _, ok := markerForDate(markers, leaveDay, anchor, cycle, loc); ok {
+			continue
+		}
+		out = append(out, ep)
+	}
+	return out
 }
 
 func (e *Engine) buildTypes(days []DayModel, episodes []presence.Episode, now time.Time, anchor time.Time, cycle int) ([]DayType, []int) {

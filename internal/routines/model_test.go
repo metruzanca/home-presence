@@ -124,6 +124,189 @@ func TestModelIgnoresDaysOffAndLateDays(t *testing.T) {
 	}
 }
 
+// seedMarkerHistory writes eight weeks of a weekday routine and leaves the
+// person home all day on homeDay. The final interval is open, so the person is
+// currently home.
+func seedMarkerHistory(t *testing.T, st *store.Store, loc *time.Location, now, homeDay time.Time) int64 {
+	t.Helper()
+	p, err := st.CreatePerson("Marker", "marker", "#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := midnight(now.In(loc), loc)
+	var ivs []store.Interval
+	for d := today.AddDate(0, 0, -56); d.Before(today); d = d.AddDate(0, 0, 1) {
+		day := d
+		home := func(from, to float64) store.Interval {
+			return store.Interval{Start: at(day, from), End: at(day, to), State: true}
+		}
+		away := func(from, to float64) store.Interval {
+			return store.Interval{Start: at(day, from), End: at(day, to), State: false}
+		}
+		switch day.Weekday() {
+		case time.Saturday:
+			ivs = append(ivs, home(0, 600), away(600, 720), home(720, 1440))
+		case time.Sunday:
+			ivs = append(ivs, home(0, 1440))
+		default:
+			if day.Equal(homeDay) {
+				ivs = append(ivs, home(0, 1440))
+				continue
+			}
+			ivs = append(ivs, home(0, 480), away(480, 1050), home(1050, 1440))
+		}
+	}
+	// An open interval makes the person home right now.
+	ivs = append(ivs, store.Interval{Start: today, State: true})
+	if err := st.InsertPersonIntervals(p.ID, ivs); err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
+
+func TestOneOffMarkerDropsTheDayFromTraining(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Now()
+	today := midnight(now.In(loc), loc)
+	sick := today
+	for sick.Weekday() != time.Wednesday {
+		sick = sick.AddDate(0, 0, -1)
+	}
+	id := seedMarkerHistory(t, st, loc, now, sick)
+	e := New(st, loc, 20*time.Minute)
+
+	before, err := e.Model(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keyFor(before.CycleAnchor, sick, before.CycleWeeks, loc)
+	if before.Days[key].Samples < 2 {
+		t.Fatalf("need several samples on the sick weekday, got %d", before.Days[key].Samples)
+	}
+	beforeSamples := before.Days[key].Samples
+	beforeAway := before.Days[key].AwayFrac
+
+	if _, err := st.AddDayMarker(id, store.DayMarkerOneOff, sick.Format("2006-01-02"), "sick day"); err != nil {
+		t.Fatal(err)
+	}
+	e.Invalidate(id)
+	after, err := e.Model(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.TotalDays != before.TotalDays-1 {
+		t.Fatalf("total days = %d, want %d", after.TotalDays, before.TotalDays-1)
+	}
+	if after.Days[key].Samples != beforeSamples-1 {
+		t.Fatalf("sick weekday samples = %d, want %d", after.Days[key].Samples, beforeSamples-1)
+	}
+	if after.Days[key].AwayFrac <= beforeAway {
+		t.Fatalf("removing a home day should raise away fraction: before %.3f after %.3f", beforeAway, after.Days[key].AwayFrac)
+	}
+	if label, ok := after.MarkerFor(sick, loc); !ok || label != DayMarkerLabel(store.DayMarkerOneOff) {
+		t.Fatalf("sick day marker = %q, %v", label, ok)
+	}
+	if _, ok := after.MarkerFor(sick.AddDate(0, 0, 7), loc); ok {
+		t.Fatal("one-off marker must not repeat next week")
+	}
+}
+
+func TestScheduledMarkerDropsEveryCycleOccurrence(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Now()
+	today := midnight(now.In(loc), loc)
+	dayOff := today
+	for dayOff.Weekday() != time.Wednesday {
+		dayOff = dayOff.AddDate(0, 0, -1)
+	}
+	id := seedMarkerHistory(t, st, loc, now, dayOff)
+	if err := st.UpdatePersonCycle(id, "manual", 2, mondayOf(today, loc)); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, loc, 20*time.Minute)
+
+	before, err := e.Model(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.CycleWeeks != 2 {
+		t.Fatalf("cycle = %d, want 2", before.CycleWeeks)
+	}
+	key := keyFor(before.CycleAnchor, dayOff, before.CycleWeeks, loc)
+	otherKey := key + 7
+	if otherKey >= before.Keys {
+		otherKey -= 14
+	}
+	beforeSamples := before.Days[key].Samples
+	otherSamples := before.Days[otherKey].Samples
+	if beforeSamples == 0 || otherSamples == 0 {
+		t.Fatalf("need samples on both parities: %d and %d", beforeSamples, otherSamples)
+	}
+
+	if _, err := st.AddDayMarker(id, store.DayMarkerScheduled, dayOff.Format("2006-01-02"), "every other Wednesday"); err != nil {
+		t.Fatal(err)
+	}
+	e.Invalidate(id)
+	after, err := e.Model(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.TotalDays != before.TotalDays-beforeSamples {
+		t.Fatalf("total days = %d, want %d", after.TotalDays, before.TotalDays-beforeSamples)
+	}
+	if after.Days[key].Samples != 0 {
+		t.Fatalf("scheduled key still has %d samples", after.Days[key].Samples)
+	}
+	if after.Days[otherKey].Samples != otherSamples {
+		t.Fatalf("other parity samples = %d, want %d", after.Days[otherKey].Samples, otherSamples)
+	}
+	if label, ok := after.MarkerFor(dayOff, loc); !ok || label != DayMarkerLabel(store.DayMarkerScheduled) {
+		t.Fatalf("scheduled marker = %q, %v", label, ok)
+	}
+	if _, ok := after.MarkerFor(dayOff.AddDate(0, 0, 14), loc); !ok {
+		t.Fatal("scheduled marker should repeat after one cycle")
+	}
+	if _, ok := after.MarkerFor(dayOff.AddDate(0, 0, 7), loc); ok {
+		t.Fatal("scheduled marker must not apply to the other parity")
+	}
+}
+
+func TestMarkedDaySuppressesForecast(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Now()
+	today := midnight(now.In(loc), loc)
+	id := seedMarkerHistory(t, st, loc, now, today.AddDate(0, 0, -20))
+	if _, err := st.AddDayMarker(id, store.DayMarkerOneOff, today.Format("2006-01-02"), "sick"); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, loc, 20*time.Minute)
+
+	res, err := e.Predict(id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != "home" {
+		t.Fatalf("state = %q, want home", res.State)
+	}
+	if res.Marker != DayMarkerLabel(store.DayMarkerOneOff) {
+		t.Fatalf("marker = %q", res.Marker)
+	}
+	if res.NextLeave != nil {
+		t.Fatalf("marked home day should have no departure forecast: %+v", res.NextLeave)
+	}
+	if len(res.HomeProb) > 0 && res.HomeProb[0].P != 0.5 {
+		t.Fatalf("marked day probability = %.2f, want 0.5", res.HomeProb[0].P)
+	}
+
+	m, err := e.Model(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if est := e.returnEstimate(m, at(today, 480), at(today, 720)); est != nil {
+		t.Fatalf("marked leave day should have no return forecast: %+v", est)
+	}
+}
+
 func TestReturnEstimate(t *testing.T) {
 	st, loc := testStore(t)
 	now := time.Now()
