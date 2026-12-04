@@ -8,7 +8,7 @@
       <span class="badge state-{{.Person.State}}" data-person-state="{{.Person.ID}}">{{.Person.StateWord}}</span>
     </h1>
     <p class="muted">
-      {{if .Person.DayType}}{{.Person.DayType}}{{else}}No day type yet{{end}}
+      {{if .Person.Marker}}{{.Person.Marker}}{{else if .Person.DayType}}{{.Person.DayType}}{{else}}No day type yet{{end}}
       {{if gt .Person.CycleWeeks 1}} · {{.Person.CycleLabel}}{{end}}
       {{if .Person.Learning}} · still learning ({{.Person.Samples}} days){{end}}
     </p>
@@ -58,7 +58,7 @@
         <p class="muted">{{.Person.Return.Basis}}. Based on {{.Person.Return.Support}} similar returns.</p>
         <span class="conf conf-{{.Person.Return.Confidence}}">{{.Person.Return.Confidence}} confidence</span>
       {{else}}
-        <p class="muted">{{if .Person.Learning}}No return estimate yet. It appears after the first complete day of presence.{{else}}{{.Person.Note}}{{end}}</p>
+        <p class="muted">{{if .Person.Marker}}{{.Person.Note}}{{else if .Person.Learning}}No return estimate yet. It appears after the first complete day of presence.{{else}}{{.Person.Note}}{{end}}</p>
       {{end}}
     {{else if eq .Person.State "home"}}
       {{if .Person.NextLeave}}
@@ -66,7 +66,7 @@
         <p class="muted">{{.Person.NextLeave.Basis}}.</p>
         <span class="conf conf-{{.Person.NextLeave.Confidence}}">{{.Person.NextLeave.Confidence}} confidence</span>
       {{else}}
-        <p class="muted">{{if .Person.Learning}}No departure estimate yet. It appears after the first complete day of presence.{{else}}No departure expected in the next day.{{end}}</p>
+        <p class="muted">{{if .Person.Marker}}No departure forecast on a marked day.{{else if .Person.Learning}}No departure estimate yet. It appears after the first complete day of presence.{{else}}No departure expected in the next day.{{end}}</p>
       {{end}}
     {{else}}
       <p class="muted">{{if .Person.Note}}{{.Person.Note}}{{else}}Assign a device to this person.{{end}}</p>
@@ -113,6 +113,52 @@
   </table>
   {{else}}
   <p class="muted">No routine yet. It appears after the first complete days of presence data.</p>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2><span class="icon">{{template "calendar-days"}}</span>Days off &amp; exceptions</h2>
+  <p class="muted small">
+    Marked days are left out of routine training and forecasts. A scheduled day off repeats every matching cycle,
+    while a one-off exception covers only its own date. Add these early to steer the prediction; with months of
+    history a single unusual day matters less.
+  </p>
+  <form class="marker-form" method="post" action="/people/{{.Person.ID}}/markers">
+    <label>Type
+      <select name="kind">
+        <option value="scheduled">Scheduled day off (every cycle)</option>
+        <option value="oneoff">One-off exception</option>
+      </select>
+    </label>
+    <label>Day
+      <input type="date" name="day" required>
+    </label>
+    <input type="text" name="note" placeholder="Optional note" maxlength="80">
+    <button class="btn ghost small" type="submit"><span class="icon">{{template "plus"}}</span>Add</button>
+  </form>
+  {{if .Person.Markers}}
+  <table class="table">
+    <thead><tr><th>Type</th><th>Day</th><th>Applies to</th><th></th></tr></thead>
+    <tbody>
+      {{range .Person.Markers}}
+      <tr>
+        <td><span class="pill marker-{{.Kind}}">{{.KindLabel}}</span></td>
+        <td class="nowrap">{{.Weekday}} {{.Date}}</td>
+        <td class="muted">
+          {{if .Recurring}}{{if .KeyLabel}}{{.KeyLabel}} every cycle{{else}}every cycle{{end}}{{else}}this date only{{end}}
+          {{if .Note}} · {{.Note}}{{end}}
+        </td>
+        <td class="num">
+          <form method="post" action="/people/{{$.Person.ID}}/markers/{{.ID}}/delete">
+            <button class="btn ghost danger small" type="submit"><span class="icon">{{template "trash-2"}}</span>Remove</button>
+          </form>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No marked days. Add one when a sick day or regular day off should stay out of the routine.</p>
   {{end}}
 </section>
 

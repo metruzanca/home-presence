@@ -48,6 +48,7 @@ type apiPerson struct {
 	Return    *apiEstimate `json:"return,omitempty"`
 	NextLeave *apiEstimate `json:"next_leave,omitempty"`
 	DayType   string       `json:"day_type,omitempty"`
+	Marker    string       `json:"marker,omitempty"`
 	Learning  bool         `json:"learning"`
 	Note      string       `json:"note,omitempty"`
 	Devices   []apiDevice  `json:"devices,omitempty"`
@@ -114,6 +115,7 @@ func (s *Server) handleAPIState(w http.ResponseWriter, r *http.Request) {
 			ap.Learning = res.Learning
 			ap.Note = res.Note
 			ap.DayType = res.DayType
+			ap.Marker = res.Marker
 			ap.AwayForS = int64(res.AwayFor.Seconds())
 			if !res.Since.IsZero() {
 				ap.Since = res.Since.In(s.loc).Format(time.RFC3339)
@@ -178,17 +180,18 @@ func (s *Server) apiDev(d store.Device, owners map[int64]string) apiDevice {
 }
 
 type apiRoutineModel struct {
-	PersonID           int64        `json:"person_id"`
-	Learning           bool         `json:"learning"`
-	TotalDays          int          `json:"total_days"`
-	CycleWeeks         int          `json:"cycle_weeks"`
-	CycleMode          string       `json:"cycle_mode"`
-	CycleAnchor        string       `json:"cycle_anchor,omitempty"`
-	DetectedWeeks      int          `json:"detected_weeks"`
-	DetectedConfidence string       `json:"detected_confidence"`
-	Weekdays           []apiWeekday `json:"weekdays"`
-	DayTypes           []apiDayType `json:"day_types"`
-	GeneratedAt        string       `json:"generated_at"`
+	PersonID           int64             `json:"person_id"`
+	Learning           bool              `json:"learning"`
+	TotalDays          int               `json:"total_days"`
+	CycleWeeks         int               `json:"cycle_weeks"`
+	CycleMode          string            `json:"cycle_mode"`
+	CycleAnchor        string            `json:"cycle_anchor,omitempty"`
+	DetectedWeeks      int               `json:"detected_weeks"`
+	DetectedConfidence string            `json:"detected_confidence"`
+	Weekdays           []apiWeekday      `json:"weekdays"`
+	DayTypes           []apiDayType      `json:"day_types"`
+	DayMarkers         []store.DayMarker `json:"day_markers,omitempty"`
+	GeneratedAt        string            `json:"generated_at"`
 }
 
 type apiWeekday struct {
@@ -231,7 +234,7 @@ func (s *Server) handleAPIRoutines(w http.ResponseWriter, r *http.Request) {
 		CycleWeeks: m.CycleWeeks, CycleMode: m.CycleMode,
 		DetectedWeeks: m.DetectedWeeks, DetectedConfidence: m.DetectedConfidence,
 		GeneratedAt: m.GeneratedAt.In(s.loc).Format(time.RFC3339),
-		Weekdays:    []apiWeekday{}, DayTypes: []apiDayType{},
+		Weekdays:    []apiWeekday{}, DayTypes: []apiDayType{}, DayMarkers: m.Markers,
 	}
 	if !m.CycleAnchor.IsZero() {
 		out.CycleAnchor = m.CycleAnchor.In(s.loc).Format("2006-01-02")
@@ -361,6 +364,58 @@ func (s *Server) handleAPICreatePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, p)
+}
+
+func (s *Server) handleAPIAddDayMarker(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var body struct {
+		Kind string `json:"kind"`
+		Day  string `json:"day"`
+		Note string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "invalid json"})
+		return
+	}
+	if !store.ValidDayMarkerKind(body.Kind) {
+		writeJSON(w, 400, map[string]string{"error": "kind must be scheduled or oneoff"})
+		return
+	}
+	day, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(body.Day), s.loc)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "day must be YYYY-MM-DD"})
+		return
+	}
+	marker, err := s.st.AddDayMarker(id, body.Kind, day.Format("2006-01-02"), body.Note)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	s.engine.Invalidate(id)
+	writeJSON(w, 201, marker)
+}
+
+func (s *Server) handleAPIDeleteDayMarker(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	markerID, err := strconv.ParseInt(r.PathValue("markerID"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.st.DeleteDayMarker(id, markerID); err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	s.engine.Invalidate(id)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) handleAPIEvents(w http.ResponseWriter, r *http.Request) {

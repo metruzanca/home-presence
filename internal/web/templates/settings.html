@@ -80,6 +80,7 @@
     <li>A person is home when any of their presence devices is online.</li>
     <li>The routine model smooths presence per weekday, clusters similar days, and estimates departure and return times with a weighted median. Days off add no departure, and a single late day is discarded.</li>
     <li>A repeating multi-week rotation (for example alternating working and free weekends) is detected from how well held-out days match their cycle. The cycle length is learned automatically; set it manually if the auto-detection picks the wrong rhythm. Off forces a plain weekly model.</li>
+    <li>Days off and exceptions can be marked on a person's page. A scheduled day off repeats every matching cycle, while a one-off exception covers one date. Both are left out of training and forecasts.</li>
     <li>When someone leaves, the predicted return is stored. When they come back, the prediction is scored and shown on their page.</li>
   </ol>
 </section>

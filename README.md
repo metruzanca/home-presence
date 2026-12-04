@@ -53,6 +53,13 @@ not want it to learn:
 - Older weeks decay, so a persistent schedule change takes over gradually
   while a one-off change fades.
 
+Days off and exceptions can be marked on a person's page. A **scheduled day
+off** repeats on every occurrence of its cycle key, which suits alternating
+Fridays off or a regular rest day. A **one-off exception** covers one date, for
+a sick day, a moved shift, or travel. Both are left out of the cycle curves,
+day type clustering, episode stats, and forecasts. Marking is most useful early,
+before there is enough history for a single unusual day to fade on its own.
+
 **Predictions.** When someone leaves, two estimates are blended: the usual
 return time for that weekday and day type, and the departure time plus the
 usual absence duration. The result includes a p20 to p80 range and a confidence
@@ -199,9 +206,11 @@ Read-only endpoints need no credentials. Mutating endpoints require
 | POST | `/api/events/{id}/read` | Mark one event read |
 | GET | `/api/notifications` | Alias for `/api/events` |
 | GET | `/api/notifications/count` | Alias for `/api/events/count` |
-| GET | `/api/people/{id}/routines` | Learned cycle, day types, blocks, medians |
+| GET | `/api/people/{id}/routines` | Learned cycle, day types, blocks, medians, day markers |
 | GET | `/api/people/{id}/predictions` | Stored predictions and scores |
 | POST | `/api/people` | `{"name":"Alice","color":"#5b8def"}` |
+| POST | `/api/people/{id}/markers` | `{"kind":"oneoff","day":"2026-12-04","note":"sick day"}` |
+| DELETE | `/api/people/{id}/markers/{markerID}` | Remove a day marker |
 | POST | `/api/devices/{mac}` | `{"person_id":1,"kind":"phone","presence":true}` |
 | GET | `/healthz` | 200 when the last poll succeeded |
 | GET | `/metrics` | Prometheus text metrics |
@@ -217,6 +226,7 @@ SQLite, WAL mode, one connection. Tables:
 - `devices`: last known metadata and current online state.
 - `device_intervals`: online/offline spans per MAC.
 - `person_intervals`: home/away spans per person.
+- `day_markers`: scheduled and one-off days excluded from training and forecasts.
 - `predictions`: made and resolved return estimates.
 - `poll_log`: last week of poll results, used by `/healthz`.
 

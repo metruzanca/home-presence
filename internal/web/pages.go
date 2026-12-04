@@ -74,6 +74,17 @@ type predictionView struct {
 	Resolved bool
 }
 
+type markerView struct {
+	ID        int64
+	Kind      string
+	KindLabel string
+	Date      string
+	Weekday   string
+	KeyLabel  string
+	Note      string
+	Recurring bool
+}
+
 type personView struct {
 	ID              int64
 	Name            string
@@ -87,6 +98,7 @@ type personView struct {
 	Return          *estimateView
 	NextLeave       *estimateView
 	DayType         string
+	Marker          string
 	Learning        bool
 	Note            string
 	Devices         []deviceView
@@ -105,6 +117,7 @@ type personView struct {
 	Routine         []typeView
 	Accuracy        accuracyView
 	Prob            []probView
+	Markers         []markerView
 }
 
 type probView struct {
@@ -470,6 +483,53 @@ func (s *Server) handleUpdatePersonCycle(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
+func (s *Server) handleAddDayMarker(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", 400)
+		return
+	}
+	kind := r.FormValue("kind")
+	if !store.ValidDayMarkerKind(kind) {
+		http.Error(w, "bad marker kind", 400)
+		return
+	}
+	day, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(r.FormValue("day")), s.loc)
+	if err != nil {
+		http.Error(w, "bad date", 400)
+		return
+	}
+	if _, err := s.st.AddDayMarker(id, kind, day.Format("2006-01-02"), r.FormValue("note")); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.engine.Invalidate(id)
+	http.Redirect(w, r, fmt.Sprintf("/person/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleDeleteDayMarker(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	markerID, err := strconv.ParseInt(r.PathValue("markerID"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.st.DeleteDayMarker(id, markerID); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.engine.Invalidate(id)
+	http.Redirect(w, r, fmt.Sprintf("/person/%d", id), http.StatusSeeOther)
+}
+
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	people, _ := s.st.People()
 	// Refresh detection results before showing the forms.
@@ -539,6 +599,7 @@ func (s *Server) personView(p store.Person, devices []store.Device, owners map[i
 		v.State = res.State
 		v.StateWord = titleCase(res.State)
 		v.DayType = res.DayType
+		v.Marker = res.Marker
 		v.Learning = res.Learning
 		v.Note = res.Note
 		if res.State == "home" {
@@ -572,6 +633,26 @@ func (s *Server) personView(p store.Person, devices []store.Device, owners map[i
 		v.CycleLabel = cycleSummary(model)
 		v.Heatmap = s.heatmap(model, p.Color, time.Now())
 		v.Routine = routineViews(model)
+	}
+
+	markers, _ := s.st.DayMarkers(p.ID)
+	for _, mk := range markers {
+		day, err := time.ParseInLocation("2006-01-02", mk.Day, s.loc)
+		if err != nil {
+			continue
+		}
+		mv := markerView{
+			ID: mk.ID, Kind: mk.Kind, KindLabel: routines.DayMarkerLabel(mk.Kind),
+			Date: day.Format("2 Jan 2006"), Weekday: day.Format("Mon"), Note: mk.Note,
+		}
+		if mk.Kind == store.DayMarkerScheduled {
+			mv.Recurring = true
+			if model != nil {
+				key := routines.KeyForDate(model, day, s.loc)
+				mv.KeyLabel = routines.KeyDisplay(key, model.CycleWeeks)
+			}
+		}
+		v.Markers = append(v.Markers, mv)
 	}
 
 	// Recent episodes.

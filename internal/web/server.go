@@ -107,6 +107,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /people", s.withToken(s.handleCreatePerson))
 	mux.HandleFunc("POST /people/{id}/delete", s.withToken(s.handleDeletePerson))
 	mux.HandleFunc("POST /people/{id}/cycle", s.withToken(s.handleUpdatePersonCycle))
+	mux.HandleFunc("POST /people/{id}/markers", s.withToken(s.handleAddDayMarker))
+	mux.HandleFunc("POST /people/{id}/markers/{markerID}/delete", s.withToken(s.handleDeleteDayMarker))
 
 	mux.HandleFunc("GET /api/state", s.handleAPIState)
 	mux.HandleFunc("GET /api/events", s.handleAPIEvents)
@@ -122,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/people/{id}/predictions", s.handleAPIPredictions)
 	mux.HandleFunc("POST /api/devices/{mac}", s.withToken(s.handleAPIAssignDevice))
 	mux.HandleFunc("POST /api/people", s.withToken(s.handleAPICreatePerson))
+	mux.HandleFunc("POST /api/people/{id}/markers", s.withToken(s.handleAPIAddDayMarker))
+	mux.HandleFunc("DELETE /api/people/{id}/markers/{markerID}", s.withToken(s.handleAPIDeleteDayMarker))
 
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
