@@ -83,7 +83,12 @@ func (e *Engine) Predict(personID int64, now time.Time) (*Result, error) {
 		} else {
 			res.Return = e.returnEstimate(model, since, now)
 			if res.Return == nil {
-				res.Note = "not enough history to predict a return"
+				leaveDay := midnight(since.In(e.loc), e.loc)
+				if label, ok := model.MarkerFor(leaveDay, e.loc); ok {
+					res.Note = label + " on the departure day, no return forecast"
+				} else {
+					res.Note = "not enough history to predict a return"
+				}
 			}
 		}
 	}
