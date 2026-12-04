@@ -413,6 +413,66 @@ func TestPendingEvents(t *testing.T) {
 	}
 }
 
+func TestDayMarkers(t *testing.T) {
+	s := openTest(t)
+	p, err := s.CreatePerson("Sam", "sam", "#fff")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.AddDayMarker(p.ID, "bogus", "2026-12-04", ""); err == nil {
+		t.Fatal("invalid kind should fail")
+	}
+	if _, err := s.AddDayMarker(p.ID, DayMarkerOneOff, "not-a-date", ""); err == nil {
+		t.Fatal("invalid date should fail")
+	}
+
+	oneOff, err := s.AddDayMarker(p.ID, DayMarkerOneOff, "2026-12-04", "sick day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oneOff.Day != "2026-12-04" || oneOff.Note != "sick day" {
+		t.Fatalf("unexpected marker: %+v", oneOff)
+	}
+	if _, err := s.AddDayMarker(p.ID, DayMarkerScheduled, "2026-12-11", "every other Friday"); err != nil {
+		t.Fatal(err)
+	}
+	// Re-adding the same marker updates the note instead of duplicating it.
+	again, err := s.AddDayMarker(p.ID, DayMarkerOneOff, "2026-12-04", "sick")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != oneOff.ID || again.Note != "sick" {
+		t.Fatalf("duplicate marker should update: %+v", again)
+	}
+
+	list, err := s.DayMarkers(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("markers = %d, want 2: %+v", len(list), list)
+	}
+	if list[0].Kind != DayMarkerOneOff || list[1].Kind != DayMarkerScheduled {
+		t.Fatalf("unexpected marker order: %+v", list)
+	}
+
+	if err := s.DeleteDayMarker(p.ID, oneOff.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ = s.DayMarkers(p.ID); len(list) != 1 {
+		t.Fatalf("markers after delete = %d, want 1", len(list))
+	}
+
+	// Deleting the person removes the remaining marker through the foreign key.
+	if err := s.DeletePerson(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ = s.DayMarkers(p.ID); len(list) != 0 {
+		t.Fatalf("markers after person delete = %d, want 0", len(list))
+	}
+}
+
 func TestBackfillEvents(t *testing.T) {
 	s := openTest(t)
 	loc := time.UTC

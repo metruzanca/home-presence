@@ -103,6 +103,16 @@ CREATE TABLE IF NOT EXISTS person_intervals (
 );
 CREATE INDEX IF NOT EXISTS person_intervals_person ON person_intervals(person_id, start_ts);
 
+CREATE TABLE IF NOT EXISTS day_markers (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+	kind      TEXT NOT NULL,
+	day       TEXT NOT NULL,
+	note      TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS day_markers_unique ON day_markers(person_id, kind, day);
+
 CREATE TABLE IF NOT EXISTS predictions (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	person_id   INTEGER NOT NULL,
@@ -274,6 +284,28 @@ type Person struct {
 	DetectedCycleWeeks int       `json:"detected_cycle_weeks"`
 	DetectedConfidence string    `json:"detected_confidence,omitempty"`
 	DetectedAt         time.Time `json:"detected_at,omitempty"`
+}
+
+// Day marker kinds. A scheduled marker repeats every cycle, while a one-off
+// marker applies to a single local date.
+const (
+	DayMarkerScheduled = "scheduled"
+	DayMarkerOneOff    = "oneoff"
+)
+
+// DayMarker excludes a day from routine training and forecasts.
+type DayMarker struct {
+	ID        int64     `json:"id"`
+	PersonID  int64     `json:"person_id"`
+	Kind      string    `json:"kind"`
+	Day       string    `json:"day"`
+	Note      string    `json:"note,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ValidDayMarkerKind reports whether kind is a supported marker.
+func ValidDayMarkerKind(kind string) bool {
+	return kind == DayMarkerScheduled || kind == DayMarkerOneOff
 }
 
 // Interval is one contiguous state span.
@@ -651,6 +683,62 @@ func (s *Store) UpdatePersonCycle(id int64, mode string, weeks int, anchor time.
 func (s *Store) SetDetectedCycle(id int64, weeks int, confidence string, at time.Time) error {
 	_, err := s.db.Exec(`UPDATE people SET detected_cycle_weeks = ?, detected_confidence = ?, detected_at = ? WHERE id = ?`,
 		weeks, confidence, at.Unix(), id)
+	return err
+}
+
+// DayMarkers returns a person's day markers ordered by date.
+func (s *Store) DayMarkers(personID int64) ([]DayMarker, error) {
+	rows, err := s.db.Query(`SELECT id, person_id, kind, day, note, created_at
+		FROM day_markers WHERE person_id = ? ORDER BY day, id`, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DayMarker
+	for rows.Next() {
+		var m DayMarker
+		var created int64
+		if err := rows.Scan(&m.ID, &m.PersonID, &m.Kind, &m.Day, &m.Note, &created); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = fromUnix(created)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// AddDayMarker inserts or updates a marker for one person and local date.
+func (s *Store) AddDayMarker(personID int64, kind, day, note string) (*DayMarker, error) {
+	if !ValidDayMarkerKind(kind) {
+		return nil, fmt.Errorf("invalid day marker kind %q", kind)
+	}
+	parsed, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return nil, fmt.Errorf("invalid day marker date %q: %w", day, err)
+	}
+	day = parsed.Format("2006-01-02")
+	note = strings.TrimSpace(note)
+	now := time.Now()
+	if _, err := s.db.Exec(`INSERT INTO day_markers (person_id, kind, day, note, created_at)
+		VALUES (?,?,?,?,?)
+		ON CONFLICT(person_id, kind, day) DO UPDATE SET note = excluded.note`,
+		personID, kind, day, note, now.Unix()); err != nil {
+		return nil, err
+	}
+	var m DayMarker
+	var created int64
+	if err := s.db.QueryRow(`SELECT id, person_id, kind, day, note, created_at
+		FROM day_markers WHERE person_id = ? AND kind = ? AND day = ?`,
+		personID, kind, day).Scan(&m.ID, &m.PersonID, &m.Kind, &m.Day, &m.Note, &created); err != nil {
+		return nil, err
+	}
+	m.CreatedAt = fromUnix(created)
+	return &m, nil
+}
+
+// DeleteDayMarker removes one marker owned by a person.
+func (s *Store) DeleteDayMarker(personID, id int64) error {
+	_, err := s.db.Exec(`DELETE FROM day_markers WHERE id = ? AND person_id = ?`, id, personID)
 	return err
 }
 
