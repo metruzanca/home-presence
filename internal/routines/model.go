@@ -99,6 +99,17 @@ type DayModel struct {
 	AwayFrac float64
 }
 
+// Today is the presence recorded so far on the current local day. It is for
+// display only: the learned curves that drive forecasts still use complete
+// days, so a day in progress cannot bias them.
+type Today struct {
+	Key    int
+	Curve  [Bins]float64
+	Start  float64 // minutes after local midnight when today's recording begins
+	Until  float64 // minutes after local midnight that have been recorded
+	Active bool
+}
+
 // PersonModel is everything learned about one person.
 type PersonModel struct {
 	PersonID           int64
@@ -115,6 +126,7 @@ type PersonModel struct {
 	TotalDays          int
 	Markers            []store.DayMarker
 	Learning           bool
+	Today              Today
 }
 
 // Model returns the cached or freshly computed model for a person.
@@ -167,7 +179,7 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 	// known after the cycle length is chosen.
 	days = filterOneOffDays(days, markers, e.loc)
 	if len(days) == 0 {
-		m := e.emptyModel(personID, now, person, cycleMode, anchor)
+		m := e.emptyModel(personID, now, person, cycleMode, anchor, intervals)
 		m.Markers = markers
 		return m, nil
 	}
@@ -196,7 +208,7 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 
 	days = filterScheduledDays(days, markers, anchor, effective, e.loc)
 	if len(days) == 0 {
-		m := e.emptyModel(personID, now, person, cycleMode, anchor)
+		m := e.emptyModel(personID, now, person, cycleMode, anchor, intervals)
 		m.Markers = markers
 		return m, nil
 	}
@@ -212,6 +224,7 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 	for k := 0; k < keys; k++ {
 		m.KeyType[k] = -1
 	}
+	m.Today = e.todaySample(intervals, now, anchor, effective)
 
 	grouped := e.groupSamples(days, anchor, effective)
 	for k := 0; k < keys; k++ {
@@ -246,7 +259,7 @@ func (e *Engine) build(personID int64, now time.Time) (*PersonModel, error) {
 	return m, nil
 }
 
-func (e *Engine) emptyModel(personID int64, now time.Time, person store.Person, mode string, anchor time.Time) *PersonModel {
+func (e *Engine) emptyModel(personID int64, now time.Time, person store.Person, mode string, anchor time.Time, intervals []store.Interval) *PersonModel {
 	cycle, detected, confidence := 1, 1, "low"
 	switch mode {
 	case "manual":
@@ -264,7 +277,65 @@ func (e *Engine) emptyModel(personID int64, now time.Time, person store.Person, 
 	for i := range m.KeyType {
 		m.KeyType[i] = -1
 	}
+	m.Today = e.todaySample(intervals, now, anchor, cycle)
 	return m
+}
+
+// todaySample bins the recorded part of the current local day. Intervals are
+// capped at now, and an open interval means the current state continues to
+// now, so the curve only describes what has actually been observed.
+func (e *Engine) todaySample(intervals []store.Interval, now time.Time, anchor time.Time, cycle int) Today {
+	day := midnight(now, e.loc)
+	minutes := int(now.Sub(day) / time.Minute)
+	if minutes <= 0 {
+		return Today{}
+	}
+	if minutes > DayMinutes {
+		minutes = DayMinutes
+	}
+	home := make([]bool, minutes)
+	first := float64(minutes)
+	touched := false
+	for _, iv := range intervals {
+		if iv.Start.After(now) || (!iv.End.IsZero() && !iv.End.After(day)) {
+			continue
+		}
+		touched = true
+		start := iv.Start
+		if start.Before(day) {
+			start = day
+		}
+		if start.Before(now) {
+			if offset := start.Sub(day).Minutes(); offset < first {
+				first = offset
+			}
+		}
+		if !iv.State {
+			continue
+		}
+		end := iv.End
+		if end.IsZero() || end.After(now) {
+			end = now
+		}
+		if !end.After(start) {
+			continue
+		}
+		for m := int(start.Sub(day) / time.Minute); m < int(end.Sub(day)/time.Minute); m++ {
+			if m >= 0 && m < minutes {
+				home[m] = true
+			}
+		}
+	}
+	if !touched {
+		return Today{}
+	}
+	return Today{
+		Key:    keyFor(anchor, day, cycle, e.loc),
+		Curve:  binCurve(home),
+		Start:  first,
+		Until:  float64(minutes),
+		Active: true,
+	}
 }
 
 func (e *Engine) person(id int64) store.Person {

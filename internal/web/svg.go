@@ -10,7 +10,9 @@ import (
 )
 
 // heatmap renders the cycle presence heatmap as inline SVG. For a two-week
-// cycle it has fourteen rows: Week A Monday through Week B Sunday.
+// cycle it has fourteen rows: Week A Monday through Week B Sunday. The row for
+// the current day overlays today's recorded presence on the learned pattern so
+// the day fills in through the day instead of waiting until it is complete.
 func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) template.HTML {
 	cycle := m.CycleWeeks
 	if cycle < 1 {
@@ -54,20 +56,32 @@ func (s *Server) heatmap(m *routines.PersonModel, color string, now time.Time) t
 		if key >= 0 && key < len(m.Days) {
 			samples = m.Days[key].Samples
 		}
+		recorded := m.Today.Active && key == m.Today.Key
 		for col := 0; col < cols; col++ {
 			var p float64
+			recordedBins := 0
 			for k := 0; k < 6; k++ {
-				p += curve[col*6+k]
+				bin := col*6 + k
+				if recorded && float64((bin+1)*routines.BinMinutes) <= m.Today.Until &&
+					float64(bin*routines.BinMinutes) >= m.Today.Start {
+					p += m.Today.Curve[bin]
+					recordedBins++
+				} else {
+					p += curve[bin]
+				}
 			}
 			p /= 6
 			x := left + col*cellW
 			cls := "hm-cell"
-			if samples == 0 {
+			if samples == 0 && recordedBins == 0 {
 				cls += " hm-nodata"
 			}
-			fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d" rx="2" fill="%s" fill-opacity="%.2f"><title>%s %02d:%02d, %s home</title></rect>`,
-				cls, x, y, cellW-1, cellH-2, color, 0.06+0.9*p,
-				label, col/2, (col%2)*30, pct(p))
+			title := fmt.Sprintf("%s %02d:%02d, %s home", label, col/2, (col%2)*30, pct(p))
+			if recordedBins > 0 {
+				title = fmt.Sprintf("%s %02d:%02d, today %s", label, col/2, (col%2)*30, pct(p))
+			}
+			fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d" rx="2" fill="%s" fill-opacity="%.2f"><title>%s</title></rect>`,
+				cls, x, y, cellW-1, cellH-2, color, 0.06+0.9*p, title)
 		}
 	}
 

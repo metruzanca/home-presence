@@ -89,3 +89,40 @@ func TestPersonPageMarkers(t *testing.T) {
 		t.Fatalf("markers = %d, want 2", len(markers))
 	}
 }
+
+func TestHeatmapShowsTodaySoFar(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := &config.Config{Location: time.UTC}
+	srv, err := New(st, nil, nil, cfg, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := &routines.PersonModel{CycleWeeks: 1, Keys: 7, Days: make([]routines.DayModel, 7), KeyType: make([]int, 7)}
+	for i := range m.KeyType {
+		m.KeyType[i] = -1
+	}
+	m.Today = routines.Today{Key: 1, Until: 12 * 60, Active: true}
+	for i := range m.Today.Curve {
+		m.Today.Curve[i] = 1
+	}
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC) // Monday noon
+	out := string(srv.heatmap(m, "#fff", now))
+
+	if strings.Contains(out, `class="hm-cell hm-nodata" x="52" y="18"`) {
+		t.Fatal("today's elapsed first cell should not be marked as no data")
+	}
+	if !strings.Contains(out, "Mon 00:00, today 100%") {
+		t.Fatal("today's recorded cells should be labelled as today")
+	}
+	if !strings.Contains(out, `class="hm-cell hm-nodata" x="364" y="18"`) {
+		t.Fatal("today's future cells should still be marked as no data")
+	}
+	if !strings.Contains(out, "Mon 12:30, 50% home") {
+		t.Fatal("today's future cells should use the learned curve")
+	}
+}

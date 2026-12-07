@@ -448,3 +448,74 @@ func TestNoHistoryDoesNotInventARoutine(t *testing.T) {
 		t.Fatalf("home probability should be empty, got %d points", len(res.HomeProb))
 	}
 }
+
+func TestTodayCurveShowsRecordedPresence(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, loc)
+	id := seedWorkHistory(t, st, loc, now)
+	today := midnight(now, loc)
+	if err := st.InsertPersonIntervals(id, []store.Interval{
+		{Start: today, End: at(today, 600), State: true},
+		{Start: at(today, 600), End: at(today, 720), State: false},
+		{Start: at(today, 720), End: now, State: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, loc, 20*time.Minute)
+	m, err := e.build(id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Today.Active {
+		t.Fatal("today should be active")
+	}
+	if want := KeyForDate(m, today, loc); m.Today.Key != want {
+		t.Fatalf("today key = %d, want %d", m.Today.Key, want)
+	}
+	if m.Today.Start != 0 || m.Today.Until != 900 {
+		t.Fatalf("today window = %.0f-%.0f, want 0-900", m.Today.Start, m.Today.Until)
+	}
+	bin := func(minutes float64) int { return int(minutes) / BinMinutes }
+	if got := m.Today.Curve[bin(540)]; got < 0.99 {
+		t.Fatalf("09:00 should be home, got %.2f", got)
+	}
+	if got := m.Today.Curve[bin(630)]; got > 0.01 {
+		t.Fatalf("10:30 should be away, got %.2f", got)
+	}
+	if got := m.Today.Curve[bin(800)]; got < 0.99 {
+		t.Fatalf("13:20 should be home, got %.2f", got)
+	}
+}
+
+func TestTodayCurveWithoutCompleteDays(t *testing.T) {
+	st, loc := testStore(t)
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, loc)
+	p, err := st.CreatePerson("New", "new", "#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := midnight(now, loc)
+	if err := st.InsertPersonIntervals(p.ID, []store.Interval{
+		{Start: at(today, 540), State: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, loc, 20*time.Minute)
+	m, err := e.build(p.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.TotalDays != 0 {
+		t.Fatalf("total days = %d, want 0", m.TotalDays)
+	}
+	if !m.Today.Active {
+		t.Fatal("today should be active without complete days")
+	}
+	if m.Today.Start != 540 || m.Today.Until != 900 {
+		t.Fatalf("today window = %.0f-%.0f, want 540-900", m.Today.Start, m.Today.Until)
+	}
+	bin := func(minutes float64) int { return int(minutes) / BinMinutes }
+	if got := m.Today.Curve[bin(720)]; got < 0.99 {
+		t.Fatalf("12:00 should be home, got %.2f", got)
+	}
+}

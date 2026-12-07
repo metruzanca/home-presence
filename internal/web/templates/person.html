@@ -81,9 +81,9 @@
 
   <section class="card">
     <h2><span class="icon">{{template "calendar-days"}}</span>{{if gt .Person.CycleWeeks 1}}{{.Person.CycleWeeks}}-week rhythm{{else}}Weekly rhythm{{end}}</h2>
-    {{if .Person.Samples}}
+    {{if or .Person.Samples .Person.Today}}
     {{if .Person.CycleLabel}}<p class="muted small">{{.Person.CycleLabel}}{{if .Person.CycleAnchor}} · anchored {{.Person.CycleAnchor}}{{end}}</p>{{end}}
-    <p class="muted small">Share of weeks spent home at each half hour. Solid means home, pale means away.</p>
+    <p class="muted small">Share of weeks spent home at each half hour. Solid means home, pale means away.{{if .Person.Today}} The current day uses today's readings so far.{{end}}</p>
     {{.Person.Heatmap}}
     <div class="legend"><span class="legend-away">away</span><span class="legend-bar" style="--c:{{.Person.Color}}"></span><span class="legend-home">home</span></div>
     {{else}}

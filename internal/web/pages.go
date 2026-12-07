@@ -105,6 +105,7 @@ type personView struct {
 	PresenceDevices []deviceView
 	OtherDevices    []deviceView
 	Samples         int
+	Today           bool
 	CycleWeeks      int
 	CycleLabel      string
 	CycleMode       string
@@ -623,6 +624,7 @@ func (s *Server) personView(p store.Person, devices []store.Device, owners map[i
 	model, err := s.engine.Model(p.ID)
 	if err == nil && model != nil {
 		v.Samples = model.TotalDays
+		v.Today = model.Today.Active
 		v.CycleWeeks = model.CycleWeeks
 		v.CycleMode = model.CycleMode
 		v.DetectedWeeks = model.DetectedWeeks
